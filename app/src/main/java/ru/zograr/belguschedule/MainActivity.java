@@ -2841,7 +2841,9 @@ public class MainActivity extends Activity {
     private void startBackgroundBreathingAnimation() {
         if (backgroundBreathingAnimator != null) {
             backgroundBreathingAnimator.cancel();
+            backgroundBreathingAnimator = null;
         }
+        if (background == Color.BLACK) return;
 
         final int baseBackground = background;
         final int accent = green;

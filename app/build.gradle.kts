@@ -10,7 +10,7 @@ android {
         applicationId = "ru.zograr.belguschedule"
         minSdk = 23
         targetSdk = 35
-        versionCode = 114
-        versionName = "1.21.6"
+        versionCode = 115
+        versionName = "1.21.7"
     }
 }

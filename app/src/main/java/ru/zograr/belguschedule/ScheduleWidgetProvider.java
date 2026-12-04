@@ -408,6 +408,10 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         static WidgetTheme from(Context context) {
             String mode = ScheduleDataHelper.prefs(context).getString(KEY_THEME_MODE, "green_light");
             ScheduleTheme theme = ScheduleTheme.find(mode);
+            if ("amoled_mono".equals(theme.id)) {
+                return new WidgetTheme(theme.widgetRoot, theme.widgetBadge, theme.widgetRow,
+                        theme.text, theme.accentText, theme.muted);
+            }
             return theme.isDark()
                     ? dark(theme.widgetRoot, theme.widgetBadge, theme.widgetRow)
                     : light(theme.widgetRoot, theme.widgetBadge, theme.widgetRow);
