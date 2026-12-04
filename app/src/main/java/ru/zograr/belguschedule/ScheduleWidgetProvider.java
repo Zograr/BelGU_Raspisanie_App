@@ -233,10 +233,7 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
 
     private static ScheduleDataHelper.DaySchedule todaySchedule(Context context) {
         String group = ScheduleDataHelper.group(context);
-        String cached = ScheduleDataHelper.prefs(context).getString(
-                ScheduleDataHelper.cacheKey(ScheduleDataHelper.KEY_TEXT, group),
-                ""
-        );
+        String cached = ScheduleDataHelper.scheduleCache(context, group, false, ScheduleDataHelper.currentWeekKey()).text;
 
         if (cached.trim().isEmpty()) return null;
 
@@ -402,57 +399,10 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
 
         static WidgetTheme from(Context context) {
             String mode = ScheduleDataHelper.prefs(context).getString(KEY_THEME_MODE, "green_light");
-
-            switch (mode) {
-                case "green_dark":
-                    return dark(R.drawable.widget_root_green_dark, R.drawable.widget_badge_green_dark, R.drawable.widget_line_green_dark);
-                case "blue_light":
-                    return light(R.drawable.widget_root_blue_light, R.drawable.widget_badge_blue_light, R.drawable.widget_line_blue_light);
-                case "blue_dark":
-                    return dark(R.drawable.widget_root_blue_dark, R.drawable.widget_badge_blue_dark, R.drawable.widget_line_blue_dark);
-                case "purple_light":
-                    return light(R.drawable.widget_root_purple_light, R.drawable.widget_badge_purple_light, R.drawable.widget_line_purple_light);
-                case "purple_dark":
-                    return dark(R.drawable.widget_root_purple_dark, R.drawable.widget_badge_purple_dark, R.drawable.widget_line_purple_dark);
-                case "amber_light":
-                    return light(R.drawable.widget_root_amber_light, R.drawable.widget_badge_amber_light, R.drawable.widget_line_amber_light);
-                case "amber_dark":
-                    return dark(R.drawable.widget_root_amber_dark, R.drawable.widget_badge_amber_dark, R.drawable.widget_line_amber_dark);
-                case "mono_light":
-                    return light(R.drawable.widget_root_mono_light, R.drawable.widget_badge_mono_light, R.drawable.widget_line_mono_light);
-                case "mono_dark":
-                    return dark(R.drawable.widget_root_mono_dark, R.drawable.widget_badge_mono_dark, R.drawable.widget_line_mono_dark);
-                case "red_light":
-                    return light(R.drawable.widget_root_red_light, R.drawable.widget_badge_red_light, R.drawable.widget_line_red_light);
-                case "red_dark":
-                    return dark(R.drawable.widget_root_red_dark, R.drawable.widget_badge_red_dark, R.drawable.widget_line_red_dark);
-                case "teal_light":
-                    return light(R.drawable.widget_root_teal_light, R.drawable.widget_badge_teal_light, R.drawable.widget_line_teal_light);
-                case "teal_dark":
-                    return dark(R.drawable.widget_root_teal_dark, R.drawable.widget_badge_teal_dark, R.drawable.widget_line_teal_dark);
-                case "slate_light":
-                    return light(R.drawable.widget_root_slate_light, R.drawable.widget_badge_slate_light, R.drawable.widget_line_slate_light);
-                case "slate_dark":
-                    return dark(R.drawable.widget_root_slate_dark, R.drawable.widget_badge_slate_dark, R.drawable.widget_line_slate_dark);
-                case "material_light":
-                    return light(R.drawable.widget_root_material_light, R.drawable.widget_badge_material_light, R.drawable.widget_line_material_light);
-                case "material_dark":
-                    return dark(R.drawable.widget_root_material_dark, R.drawable.widget_badge_material_dark, R.drawable.widget_line_material_dark);
-                case "amoled_green":
-                    return dark(R.drawable.widget_root_amoled_green, R.drawable.widget_badge_amoled_green, R.drawable.widget_line_amoled_green);
-                case "amoled_blue":
-                    return dark(R.drawable.widget_root_amoled_blue, R.drawable.widget_badge_amoled_blue, R.drawable.widget_line_amoled_blue);
-                case "amoled_purple":
-                    return dark(R.drawable.widget_root_amoled_purple, R.drawable.widget_badge_amoled_purple, R.drawable.widget_line_amoled_purple);
-                case "amoled_red":
-                    return dark(R.drawable.widget_root_amoled_red, R.drawable.widget_badge_amoled_red, R.drawable.widget_line_amoled_red);
-                case "amoled_teal":
-                    return dark(R.drawable.widget_root_amoled_teal, R.drawable.widget_badge_amoled_teal, R.drawable.widget_line_amoled_teal);
-                case "amoled_orange":
-                    return dark(R.drawable.widget_root_amoled_orange, R.drawable.widget_badge_amoled_orange, R.drawable.widget_line_amoled_orange);
-                default:
-                    return light(R.drawable.widget_root_green_light, R.drawable.widget_badge_green_light, R.drawable.widget_line_green_light);
-            }
+            ScheduleTheme theme = ScheduleTheme.find(mode);
+            return theme.isDark()
+                    ? dark(theme.widgetRoot, theme.widgetBadge, theme.widgetRow)
+                    : light(theme.widgetRoot, theme.widgetBadge, theme.widgetRow);
         }
 
         private static WidgetTheme light(int bgRes, int badgeRes, int lineRes) {
@@ -462,7 +412,7 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
                     lineRes,
                     Color.rgb(20, 25, 22),
                     Color.rgb(58, 70, 63),
-                    Color.rgb(95, 110, 101)
+                    Color.rgb(83, 97, 87)
             );
         }
 

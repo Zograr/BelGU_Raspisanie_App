@@ -36,6 +36,9 @@ class ScheduleDataHelper {
     private static final String POST_SCHEDULE_URL =
             "https://bsuedu.ru/bsu/education/schedule/groups/show_schedule.php";
     private static final String KEY_CACHE_REVISION = "schedule_cache_revision";
+    private static final String KEY_NEXT_WEEK = "preview_week";
+    private static final String KEY_NEXT_TEXT = "preview_text";
+    private static final String KEY_NEXT_UPDATED = "preview_updated";
     private static final int MAX_RESPONSE_CHARS = 2_000_000;
     private static final Pattern PAGE_WEEK = Pattern.compile(
             "(?is)<(?:span|input)\\b(?=[^>]*\\bid\\s*=\\s*['\"]week['\"])(?=[^>]*\\bname\\s*=\\s*['\"](\\d{16})['\"])[^>]*>");
@@ -69,9 +72,9 @@ class ScheduleDataHelper {
 
     static WidgetPair nearestPair(Context context) {
         String group = group(context);
-        SharedPreferences prefs = prefs(context);
-        String cached = prefs.getString(cacheKey(KEY_TEXT, group), "");
-        String updated = prefs.getString(cacheKey(KEY_UPDATED, group), "");
+        CachedSchedule saved = scheduleCache(context, group, false, currentWeekKey());
+        String cached = saved.text;
+        String updated = saved.updated;
 
         if (cached.trim().isEmpty()) {
             return new WidgetPair("Нет данных", "Открой приложение", "Расписание ещё не загружено", "Группа " + group, autoUpdateText(context));
@@ -126,9 +129,97 @@ class ScheduleDataHelper {
         Matcher current = PAGE_WEEK.matcher(requestHtml(SCHEDULE_BASE_URL + group, null));
         if (!current.find()) throw new IOException("Не найдена текущая неделя на сайте БелГУ");
 
-        String week = current.group(1);
+        return fetchScheduleText(group, current.group(1));
+    }
+
+    static String fetchScheduleText(String group, String week) throws IOException {
+        if (group == null || !group.matches("\\d{1,15}") || !week.matches("\\d{16}")) {
+            throw new IOException("Неверно указаны группа или неделя");
+        }
         String html = requestHtml(POST_SCHEDULE_URL, "group=" + group + "&week=" + week);
-        return parseScheduleResponse(html, group, week);
+        String text = parseScheduleResponse(html, group, week);
+        if (!matchesWeek(text, week)) {
+            throw new IOException("Сайт БелГУ вернул расписание за другую неделю");
+        }
+        return text;
+    }
+
+    static Calendar calendarMonday(Calendar day, boolean upcomingSunday) {
+        Calendar monday = (Calendar) day.clone();
+        int offset = (monday.get(Calendar.DAY_OF_WEEK) - Calendar.MONDAY + 7) % 7;
+        monday.add(Calendar.DATE, upcomingSunday && offset == 6 ? 1 : -offset);
+        return monday;
+    }
+
+    static String weekKey(Calendar date, boolean upcomingSunday) {
+        Calendar monday = calendarMonday(date, upcomingSunday);
+        SimpleDateFormat compact = new SimpleDateFormat("ddMMyyyy", Locale.ROOT);
+        compact.setTimeZone(monday.getTimeZone());
+        String first = compact.format(monday.getTime());
+        monday.add(Calendar.DATE, 6);
+        return first + compact.format(monday.getTime());
+    }
+
+    static String currentWeekKey() {
+        return weekKey(Calendar.getInstance(), false);
+    }
+
+    static String weekDate(String week, int offset) {
+        return week.substring(offset, offset + 2) + "." + week.substring(offset + 2, offset + 4)
+                + "." + week.substring(offset + 4, offset + 8);
+    }
+
+    static String weekLabel(String week) {
+        return weekDate(week, 0) + " — " + weekDate(week, 8);
+    }
+
+    static boolean matchesWeek(String text, String week) {
+        List<DaySchedule> days = splitDays(text);
+        if (days.isEmpty()) return false;
+        String start = week.substring(4, 8) + week.substring(2, 4) + week.substring(0, 2);
+        String end = week.substring(12, 16) + week.substring(10, 12) + week.substring(8, 10);
+        for (DaySchedule day : days) {
+            String date = day.displayDate;
+            String sortable = date.substring(6, 10) + date.substring(3, 5) + date.substring(0, 2);
+            if (sortable.compareTo(start) < 0 || sortable.compareTo(end) > 0) return false;
+        }
+        return true;
+    }
+
+    static CachedSchedule scheduleCache(Context context, String group, boolean preview, String week) {
+        SharedPreferences prefs = prefs(context);
+        String legacyText = prefs.getString(cacheKey(KEY_TEXT, group), "");
+        boolean storedPreviewMatches = week.equals(prefs.getString(cacheKey(KEY_NEXT_WEEK, group), ""));
+        if (storedPreviewMatches && (preview || !matchesWeek(legacyText, week))) {
+            String next = prefs.getString(cacheKey(KEY_NEXT_TEXT, group), "");
+            if (!next.isEmpty()) {
+                return new CachedSchedule(weekDate(week, 0), next,
+                        prefs.getString(cacheKey(KEY_NEXT_UPDATED, group), ""));
+            }
+        }
+        if (preview) return new CachedSchedule(weekDate(week, 0), "", "");
+        return new CachedSchedule(prefs.getString(cacheKey(KEY_DATE, group), todayString()), legacyText,
+                prefs.getString(cacheKey(KEY_UPDATED, group), ""));
+    }
+
+    static void savePreviewSchedule(Context context, String group, String week, String text) {
+        prefs(context).edit()
+                .putString(cacheKey(KEY_NEXT_WEEK, group), week)
+                .putString(cacheKey(KEY_NEXT_TEXT, group), text)
+                .putString(cacheKey(KEY_NEXT_UPDATED, group), nowString())
+                .apply();
+    }
+
+    static final class CachedSchedule {
+        final String date;
+        final String text;
+        final String updated;
+
+        CachedSchedule(String date, String text, String updated) {
+            this.date = date;
+            this.text = text;
+            this.updated = updated;
+        }
     }
 
     private static String requestHtml(String address, String form) throws IOException {
@@ -210,7 +301,7 @@ class ScheduleDataHelper {
                     case "num": number = content; break;
                     case "time": time = content.replace('–', '-').replace('—', '-'); break;
                     case "lesson": lesson = lesson.isEmpty() ? content : lesson + " " + content; break;
-                    case "teacher": teacher = presentRoom(content); break;
+                    case "teacher": teacher = presentRoom(content.replaceFirst("(?iu)^преп\\.\\s*", "")); break;
                     case "aud": place = presentRoom(content.replaceFirst("(?iu)^ауд\\.\\s*", "")); break;
                     default: break;
                 }
@@ -232,8 +323,7 @@ class ScheduleDataHelper {
         if (pairCount > 0) return result.toString();
         String message = htmlText(html.replaceAll("(?is)<script\\b[^>]*>.*?</script>", ""));
         if (message.contains("Нет занятий")) {
-            return week.substring(0, 2) + "." + week.substring(2, 4) + "." + week.substring(4, 8)
-                    + " Понедельник\nНет занятий";
+            return weekDate(week, 0) + " Понедельник\nНет занятий";
         }
         throw new IOException("Таблица БелГУ пуста без подтверждения отсутствия занятий");
     }
