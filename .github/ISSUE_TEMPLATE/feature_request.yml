@@ -1,0 +1,18 @@
+name: Предложить улучшение
+description: Расскажите, что сделает приложение удобнее.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Что хочется сделать удобнее
+      description: Укажите экран или действие и опишите, что мешает сейчас.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Как это могло бы работать
+      description: Можно описать пример использования или приложить эскиз без личных данных.
+    validations:
+      required: true
