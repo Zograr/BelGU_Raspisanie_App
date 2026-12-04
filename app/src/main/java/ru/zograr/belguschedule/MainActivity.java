@@ -790,7 +790,6 @@ public class MainActivity extends Activity {
     private FrameLayout appFrame;
     private LinearLayout rootLayout;
     private LinearLayout headerLayout;
-    private LinearLayout controlsLayout;
     private LinearLayout listLayout;
     private LinearLayout settingsPanel;
     private LinearLayout settingsPanelContent;
@@ -824,9 +823,7 @@ public class MainActivity extends Activity {
     private TextView dateView;
     private TextView summaryView;
     private ProgressBar progressBar;
-    private Button refreshButton;
-    private Button openSiteButton;
-    private Button directoryButton;
+    private TextView refreshButton;
     private Button subgroupMenuButton;
     private Button dayMenuButton;
     private Button updateButton;
@@ -848,9 +845,7 @@ public class MainActivity extends Activity {
     private TextView todayModeTab;
     private TextView weekModeTab;
     private TextView gradesTab;
-    private LinearLayout groupWeekNavigation;
     private TextView previousGroupWeek;
-    private TextView defaultGroupWeek;
     private TextView nextGroupWeek;
     private final Runnable scheduleClock = new Runnable() {
         @Override
@@ -1075,7 +1070,7 @@ public class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         headerLayout = header;
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(16));
+        header.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(8));
         header.setBackground(headerBackground());
         root.addView(header, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -1110,30 +1105,31 @@ public class MainActivity extends Activity {
         settingsParams.setMarginStart(dp(8));
         headerTop.addView(settingsButton, settingsParams);
 
+        android.content.res.Configuration configuration = getResources().getConfiguration();
+        boolean stackHeader = configuration.screenWidthDp / configuration.fontScale < 296;
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(stackHeader ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(-1, -2);
+        headingParams.topMargin = dp(4);
+        header.addView(heading, headingParams);
+
         titleView = new TextView(this);
         titleView.setText("Расписание");
         titleView.setTextColor(Color.WHITE);
-        titleView.setTextSize(28);
+        titleView.setTextSize(23);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        titleView.setPadding(0, dp(12), 0, 0);
-        header.addView(titleView);
+        heading.addView(titleView, stackHeader ? new LinearLayout.LayoutParams(-1, -2)
+                : new LinearLayout.LayoutParams(0, -2, 1));
 
-        dateView = new TextView(this);
-        dateView.setText("Сегодня");
-        dateView.setTextColor(Color.rgb(222, 246, 224));
-        dateView.setTextSize(15);
-        dateView.setPadding(0, dp(3), 0, 0);
-        header.addView(dateView);
-
-        summaryView = new TextView(this);
-        summaryView.setText("Загружаю пары...");
-        summaryView.setTextColor(Color.WHITE);
-        summaryView.setTextSize(15);
-        summaryView.setTypeface(Typeface.DEFAULT_BOLD);
-        summaryView.setPadding(0, dp(6), 0, 0);
-        header.addView(summaryView);
-
-        updateSubgroupUi();
+        LinearLayout headingActions = new LinearLayout(this);
+        headingActions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        heading.addView(headingActions, new LinearLayout.LayoutParams(stackHeader ? -1 : -2, -2));
+        TextView directory = addHeaderAction(headingActions, "Справочники", "Справочники", -2, this::showDirectoryDialog);
+        directory.setTextSize(13);
+        directory.setPadding(dp(6), 0, dp(6), 0);
+        refreshButton = addHeaderAction(headingActions, "↻", "Обновить расписание", dp(44), this::refreshSchedule);
+        refreshButton.setTextSize(23);
 
         LinearLayout scheduleTabs = new LinearLayout(this);
         scheduleTabs.setGravity(Gravity.CENTER_VERTICAL);
@@ -1145,78 +1141,50 @@ public class MainActivity extends Activity {
         weekModeTab = addScheduleTab(scheduleTabs, "Неделя", 6, () -> setScheduleMode(true));
         gradesTab = addScheduleTab(scheduleTabs, "Оценки", 12, this::showGradesPanel);
 
-        groupWeekNavigation = new LinearLayout(this);
-        groupWeekNavigation.setGravity(Gravity.CENTER_VERTICAL);
-        groupWeekNavigation.setPadding(dp(12), dp(8), dp(12), 0);
-        root.addView(groupWeekNavigation);
-        previousGroupWeek = addGroupWeekButton("‹ Прошлая", "Предыдущая неделя группы", 0, () -> stepGroupWeek(-1));
-        defaultGroupWeek = addGroupWeekButton("Текущая", "Вернуться к текущей неделе группы", 6, () -> {
+        LinearLayout dateRow = new LinearLayout(this);
+        dateRow.setGravity(Gravity.CENTER_VERTICAL);
+        dateRow.setPadding(dp(12), dp(5), dp(12), 0);
+        root.addView(dateRow, new LinearLayout.LayoutParams(-1, -2));
+        previousGroupWeek = addWeekArrow(dateRow, "‹", "Предыдущая неделя группы", () -> stepGroupWeek(-1));
+
+        dateView = new TextView(this);
+        dateView.setTextSize(15);
+        dateView.setTypeface(Typeface.DEFAULT_BOLD);
+        dateView.setMinHeight(dp(34));
+        dateView.setPadding(dp(7), dp(4), dp(7), dp(4));
+        dateView.setOnClickListener(v -> {
             selectedGroupMonday = null;
             reloadScheduleWindow();
         });
-        nextGroupWeek = addGroupWeekButton("Следующая ›", "Следующая неделя группы", 6, () -> stepGroupWeek(1));
-        updateScheduleTabs();
-
-        LinearLayout controls = new LinearLayout(this);
-        controlsLayout = controls;
-        controls.setOrientation(LinearLayout.HORIZONTAL);
-        controls.setGravity(Gravity.CENTER_VERTICAL);
-        controls.setPadding(dp(12), dp(12), dp(12), dp(8));
-        root.addView(controls, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        refreshButton = new Button(this);
-        refreshButton.setText("Обновить");
-        refreshButton.setAllCaps(false);
-        refreshButton.setTextColor(Color.WHITE);
-        refreshButton.setTextSize(15);
-        refreshButton.setTypeface(Typeface.DEFAULT_BOLD);
-        refreshButton.setBackground(pressSurface(green, green, Color.WHITE));
-        addPressAnimation(refreshButton);
-        controls.addView(refreshButton, new LinearLayout.LayoutParams(0, dp(46), 1));
-
-        directoryButton = new Button(this);
-        directoryButton.setText("Справочники");
-        directoryButton.setAllCaps(false);
-        directoryButton.setTextColor(greenDark);
-        directoryButton.setTextSize(14);
-        directoryButton.setTypeface(Typeface.DEFAULT_BOLD);
-        directoryButton.setBackground(pressSurface(cardSurface, border, greenDark));
-        LinearLayout.LayoutParams directoryParams = new LinearLayout.LayoutParams(0, dp(46), 1);
-        directoryParams.setMarginStart(dp(8));
-        controls.addView(directoryButton, directoryParams);
-        directoryButton.setOnClickListener(view -> showDirectoryDialog());
-        addPressAnimation(directoryButton);
-
-        openSiteButton = new Button(this);
-        openSiteButton.setText("↗");
-        openSiteButton.setContentDescription("Открыть сайт БелГУ");
-        openSiteButton.setAllCaps(false);
-        openSiteButton.setTextColor(greenDark);
-        openSiteButton.setTextSize(20);
-        openSiteButton.setTypeface(Typeface.DEFAULT_BOLD);
-        openSiteButton.setPadding(0, 0, 0, 0);
-        openSiteButton.setBackground(pressSurface(cardSurface, border, greenDark));
-        LinearLayout.LayoutParams siteParams = new LinearLayout.LayoutParams(dp(48), dp(46));
-        siteParams.setMarginStart(dp(8));
-        controls.addView(openSiteButton, siteParams);
-        addPressAnimation(openSiteButton);
+        LinearLayout.LayoutParams dateParams = new LinearLayout.LayoutParams(0, -2, 1);
+        dateParams.setMargins(dp(4), 0, dp(4), 0);
+        dateRow.addView(dateView, dateParams);
+        nextGroupWeek = addWeekArrow(dateRow, "›", "Следующая неделя группы", () -> stepGroupWeek(1));
 
         LinearLayout statusLine = new LinearLayout(this);
         statusLine.setGravity(Gravity.CENTER_VERTICAL);
-        statusLine.setPadding(dp(18), 0, dp(18), dp(8));
+        statusLine.setPadding(dp(18), 0, dp(18), dp(5));
         root.addView(statusLine, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        summaryView = new TextView(this);
+        summaryView.setTextSize(12);
+        summaryView.setTextColor(textMuted);
+        statusLine.addView(summaryView, new LinearLayout.LayoutParams(0, -2, 1));
+
         statusView = new TextView(this);
         statusView.setTextColor(textMuted);
-        statusView.setTextSize(13);
-        statusLine.addView(statusView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        statusView.setTextSize(12);
+        statusView.setGravity(Gravity.END);
+        statusView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(0, -2, 1);
+        statusParams.setMarginStart(dp(6));
+        statusLine.addView(statusView, statusParams);
         progressBar = new ProgressBar(this);
         progressBar.setIndeterminateTintList(ColorStateList.valueOf(greenDark));
         progressBar.setVisibility(View.GONE);
-        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(dp(20), dp(20));
-        progressParams.setMarginStart(dp(10));
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(dp(16), dp(16));
+        progressParams.setMarginStart(dp(6));
         statusLine.addView(progressBar, progressParams);
 
         ScrollView scrollView = new ScrollView(this);
@@ -1234,14 +1202,7 @@ public class MainActivity extends Activity {
         hiddenWebView.setAlpha(0f);
         root.addView(hiddenWebView, new LinearLayout.LayoutParams(1, 1));
 
-        refreshButton.setOnClickListener(v -> refreshSchedule());
-        openSiteButton.setOnClickListener(v -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(scheduleUrl)));
-            } catch (Exception e) {
-                Toast.makeText(this, "Не удалось открыть браузер", Toast.LENGTH_SHORT).show();
-            }
-        });
+        updateSubgroupUi();
     }
 
     private String buildScheduleUrl(String group) {
@@ -1267,13 +1228,31 @@ public class MainActivity extends Activity {
                 pillBackground(0x30ffffff, 0x46ffffff), null));
     }
 
+    private TextView addHeaderAction(LinearLayout row, String label, String description, int width, Runnable action) {
+        TextView button = new TextView(this);
+        button.setText(label);
+        button.setTextColor(Color.WHITE);
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setContentDescription(description);
+        button.setFocusable(true);
+        styleHeaderControl(button);
+        button.setOnClickListener(v -> action.run());
+        addPressAnimation(button);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !label.equals(description)) button.setTooltipText(description);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, dp(44));
+        params.setMarginStart(dp(6));
+        row.addView(button, params);
+        return button;
+    }
+
     private TextView addScheduleTab(LinearLayout row, String title, int margin, Runnable action) {
         TextView tab = new TextView(this);
         tab.setText(title);
         tab.setTextSize(14);
         tab.setGravity(Gravity.CENTER);
         tab.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(44), 1);
         params.setMarginStart(dp(margin));
         row.addView(tab, params);
         tab.setOnClickListener(view -> {
@@ -1296,7 +1275,7 @@ public class MainActivity extends Activity {
                 && !ScheduleDataHelper.matchesWeek(currentResult.fullText, groupRequestedWeek))) {
             reloadScheduleWindow();
         } else if (currentResult != null) {
-            showSchedule(currentResult, true);
+            showSchedule(currentResult);
             setLoading(groupLoading);
         } else {
             showGroupWeekHeading();
@@ -1313,35 +1292,41 @@ public class MainActivity extends Activity {
         updateGroupWeekNavigation(Calendar.getInstance());
     }
 
-    private TextView addGroupWeekButton(String title, String description, int margin, Runnable action) {
+    private TextView addWeekArrow(LinearLayout row, String glyph, String description, Runnable action) {
         TextView button = new TextView(this);
-        button.setText(title);
+        button.setText(glyph);
         button.setContentDescription(description);
+        button.setFocusable(true);
         button.setTypeface(Typeface.DEFAULT_BOLD);
-        button.setTextSize(13);
+        button.setTextSize(25);
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(2), 0, dp(2), 0);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);
-        params.setMarginStart(dp(margin));
-        groupWeekNavigation.addView(button, params);
+        row.addView(button, new LinearLayout.LayoutParams(dp(44), dp(44)));
         button.setOnClickListener(v -> action.run());
         addPressAnimation(button);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) button.setTooltipText(description);
         return button;
     }
 
     private void updateGroupWeekNavigation(Calendar date) {
-        groupWeekNavigation.setVisibility(showWholeWeek ? View.VISIBLE : View.GONE);
-        if (!showWholeWeek) return;
+        previousGroupWeek.setVisibility(showWholeWeek ? View.VISIBLE : View.GONE);
+        nextGroupWeek.setVisibility(showWholeWeek ? View.VISIBLE : View.GONE);
         styleScheduleTab(previousGroupWeek, false);
-        styleScheduleTab(defaultGroupWeek, false);
         styleScheduleTab(nextGroupWeek, false);
+
+        String week = resolvedGroupWeek(date);
         boolean sunday = date.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY;
-        defaultGroupWeek.setText(sunday ? "Ближайшая" : "Текущая");
-        defaultGroupWeek.setContentDescription(sunday ? "Вернуться к ближайшей неделе группы"
-                : "Вернуться к текущей неделе группы");
-        boolean canReturn = !resolvedGroupWeek(date).equals(ScheduleDataHelper.weekKey(date, true));
-        defaultGroupWeek.setEnabled(canReturn);
-        defaultGroupWeek.setAlpha(canReturn ? 1f : 0.6f);
+        boolean canReturn = showWholeWeek && !week.equals(ScheduleDataHelper.weekKey(date, true));
+        String period = showWholeWeek ? ScheduleDataHelper.weekLabel(week) : "Сегодня • " + todayString();
+        String returnLabel = sunday ? "Вернуться к ближайшей неделе группы" : "Вернуться к текущей неделе группы";
+        dateView.setMinHeight(dp(showWholeWeek ? 44 : 34));
+        dateView.setGravity(showWholeWeek ? Gravity.CENTER : Gravity.CENTER_VERTICAL | Gravity.START);
+        dateView.setText(canReturn ? period + "  ↺" : period);
+        dateView.setTextColor(canReturn ? greenDark : textMain);
+        dateView.setBackground(canReturn ? pressSurface(greenSoft, border, greenDark) : null);
+        dateView.setClickable(canReturn);
+        dateView.setFocusable(canReturn);
+        dateView.setContentDescription(canReturn ? period + ". " + returnLabel : null);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) dateView.setTooltipText(canReturn ? returnLabel : null);
     }
 
     private void stepGroupWeek(int direction) {
@@ -1600,7 +1585,19 @@ public class MainActivity extends Activity {
             dialog.dismiss();
             showAuditoriumMenuPanel();
         });
+        addDirectoryChoice(content, "Расписание на сайте", "Открыть выбранную группу на сайте БелГУ", () -> {
+            dialog.dismiss();
+            openGroupScheduleSite();
+        });
         dialog.show();
+    }
+
+    private void openGroupScheduleSite() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(scheduleUrl)));
+        } catch (Exception e) {
+            Toast.makeText(this, "Не удалось открыть браузер", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void addDirectoryChoice(LinearLayout content, String label, String description, Runnable action) {
@@ -6570,9 +6567,8 @@ public class MainActivity extends Activity {
                 .apply();
         updateSubgroupUi();
         if (currentResult != null) {
-            showSchedule(currentResult, true);
+            showSchedule(currentResult);
             setLoading(groupLoading);
-            if (!groupLoading) statusView.setText("Подгруппа: " + subgroupDisplay());
         }
         ScheduleWidgetProvider.updateAllWidgets(this);
     }
@@ -6587,15 +6583,6 @@ public class MainActivity extends Activity {
             subgroupPill.setContentDescription("Сменить подгруппу. Сейчас: " + subgroupDisplay());
         }
         updateScheduleTabs();
-        if (refreshButton != null) refreshButton.setBackground(pressSurface(green, green, Color.WHITE));
-        if (directoryButton != null) {
-            directoryButton.setTextColor(greenDark);
-            directoryButton.setBackground(pressSurface(cardSurface, border, greenDark));
-        }
-        if (openSiteButton != null) {
-            openSiteButton.setTextColor(greenDark);
-            openSiteButton.setBackground(pressSurface(cardSurface, border, greenDark));
-        }
         if (progressBar != null) progressBar.setIndeterminateTintList(ColorStateList.valueOf(greenDark));
         if (settingsButton != null) {
             settingsButton.setText("⚙");
@@ -6608,9 +6595,6 @@ public class MainActivity extends Activity {
         }
         if (dayMenuButton != null) {
             dayMenuButton.setText(showWholeWeek ? "Вся неделя" : "Сегодня");
-        }
-        if (refreshButton != null) {
-            refreshButton.setText("Обновить");
         }
     }
 
@@ -6676,11 +6660,7 @@ public class MainActivity extends Activity {
             themeToggleButton.setBackground(pillBackground(Color.argb(52, 255, 255, 255), Color.argb(90, 255, 255, 255)));
         }
         if (subgroupMenuButton != null) subgroupMenuButton.setBackground(pillBackground(Color.argb(52, 255, 255, 255), Color.argb(90, 255, 255, 255)));
-        if (refreshButton != null) refreshButton.setBackground(buttonBackground(green, green));
-        if (openSiteButton != null) {
-            openSiteButton.setTextColor(greenDark);
-            openSiteButton.setBackground(buttonBackground(cardSurface, border));
-        }
+        if (summaryView != null) summaryView.setTextColor(textMuted);
         if (statusView != null) statusView.setTextColor(textMuted);
         if (listLayout != null) listLayout.setBackgroundColor(background);
         startBackgroundBreathingAnimation();
@@ -6760,8 +6740,8 @@ public class MainActivity extends Activity {
             if (currentResult == null) showGroupWeekHeading();
         }
         setLoading(true);
-        statusView.setText(otherWeek ? "Загружаю выбранную неделю…" : "Проверяю изменения в расписании…");
-        if (currentResult == null) summaryView.setText("Обновляю данные…");
+        statusView.setText(otherWeek ? "Загружаю неделю…" : "Проверяю расписание…");
+        if (currentResult == null) summaryView.setText("");
         try {
             hiddenWebView.stopLoading();
             if (otherWeek || selectedGroupMonday != null) {
@@ -6855,7 +6835,7 @@ public class MainActivity extends Activity {
         }
 
         if (attempt < MAX_EXTRACT_ATTEMPTS) {
-            statusView.setText("Жду расписание с сайта БелГУ…");
+            statusView.setText("Жду ответ БелГУ…");
             attemptExtract(request, attempt + 1);
         } else {
             failGroupRequest(request, "Сайт БелГУ не вернул расписание выбранной группы.");
@@ -6874,9 +6854,7 @@ public class MainActivity extends Activity {
             ScheduleDataHelper.saveBrowsedWeek(this, scheduleGroup, groupRequestedWeek, result.fullText);
         }
         renderScheduleKeepingPosition(result);
-        String label = cached.isEmpty() ? "Расписание загружено"
-                : unchanged ? "Без изменений • проверено" : "Расписание обновлено";
-        statusView.setText(label + " " + nowString());
+        statusView.setText((unchanged ? "Проверено в " : "Обновлено в ") + timeString());
     }
 
     private String scheduleContentKey(String text) {
@@ -7004,7 +6982,7 @@ public class MainActivity extends Activity {
         return pairs;
     }
 
-    private void showSchedule(ScheduleResult result, boolean fromCache) {
+    private void showSchedule(ScheduleResult result) {
         currentResult = result;
         renderedScheduleMoment = scheduleMoment(result);
         setLoading(false);
@@ -7016,9 +6994,6 @@ public class MainActivity extends Activity {
             showTodaySchedule(result);
         }
 
-        if (!fromCache) {
-            statusView.setText("Обновлено: " + nowString());
-        }
     }
 
     private String scheduleMoment(ScheduleResult result) {
@@ -7047,16 +7022,15 @@ public class MainActivity extends Activity {
 
     private void renderScheduleKeepingPosition(ScheduleResult result) {
         int scrollY = scheduleScroll.getScrollY();
-        showSchedule(result, true);
+        showSchedule(result);
         scheduleScroll.post(() -> scheduleScroll.scrollTo(0, scrollY));
     }
 
     private void showTodaySchedule(ScheduleResult result) {
         DaySchedule today = findTodaySchedule(result.days);
         titleView.setText("Расписание");
-        dateView.setText(today == null ? "Сегодня • " + todayString() : "Сегодня • " + today.displayDate);
         List<String> visiblePairs = today == null ? new ArrayList<>() : filterPairsForSubgroup(today.pairs);
-        summaryView.setText(summaryText(visiblePairs.size(), "Сегодня"));
+        summaryView.setText(pairCountText(visiblePairs.size()));
 
         if (visiblePairs.isEmpty()) {
             addMessageCard("Пар не найдено", "Для выбранной подгруппы на сегодня пары не найдены. Проверь режим «Неделя» или переключись на «Все».");
@@ -7072,7 +7046,6 @@ public class MainActivity extends Activity {
         boolean sundayPreview = date.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
                 && groupRequestedWeek.equals(ScheduleDataHelper.weekKey(date, true));
         titleView.setText(showWholeWeek ? sundayPreview ? "Следующая неделя" : "Неделя" : "Расписание");
-        dateView.setText(showWholeWeek ? ScheduleDataHelper.weekLabel(groupRequestedWeek) : "Сегодня • " + todayString());
     }
 
     private void showWholeWeekSchedule(ScheduleResult result) {
@@ -7084,7 +7057,7 @@ public class MainActivity extends Activity {
             total += count;
             if (count > 0) visibleDays++;
         }
-        summaryView.setText(weekSummaryText(total) + " • " + visibleDays + " дн.");
+        summaryView.setText(pairCountText(total) + " • " + visibleDays + " дн.");
 
         if (total <= 0) {
             addMessageCard("Пар не найдено", "Для выбранной подгруппы на этой неделе пары не найдены. Можно переключиться на «Все подгруппы».");
@@ -7195,18 +7168,6 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    private String summaryText(int pairCount, String label) {
-        if (pairCount <= 0) return label + ": пары не найдены";
-        if (pairCount == 1) return label + ": 1 пара";
-        if (pairCount >= 2 && pairCount <= 4) return label + ": " + pairCount + " пары";
-        return label + ": " + pairCount + " пар";
-    }
-
-    private String weekSummaryText(int pairCount) {
-        if (pairCount <= 0) return "На неделе пары не найдены";
-        return "На неделе " + pairCountText(pairCount);
-    }
-
     private String pairCountText(int pairCount) {
         if (pairCount <= 0) return "0 пар";
         if (pairCount % 10 == 1 && pairCount % 100 != 11) return pairCount + " пара";
@@ -7220,7 +7181,7 @@ public class MainActivity extends Activity {
         ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, scheduleGroup,
                 showWholeWeek, groupRequestedWeek);
         if (!saved.text.isEmpty()) {
-            showSchedule(parseSchedule(saved.date, saved.text), true);
+            showSchedule(parseSchedule(saved.date, saved.text));
         }
     }
 
@@ -7234,15 +7195,18 @@ public class MainActivity extends Activity {
         ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, scheduleGroup,
                 showWholeWeek, groupRequestedWeek);
         if (!saved.text.isEmpty()) {
-            showSchedule(parseSchedule(saved.date, saved.text), true);
-            statusView.setText("Не удалось обновить. Показана сохранённая версия"
-                    + (saved.updated.isEmpty() ? "." : " от " + saved.updated + "."));
+            showSchedule(parseSchedule(saved.date, saved.text));
+            statusView.setText(saved.updated.isEmpty() ? "Сохранённое расписание" : "Сохранено " + saved.updated);
             Toast.makeText(this, message, Toast.LENGTH_LONG).show();
         } else {
             listLayout.removeAllViews();
-            summaryView.setText("Расписание не загрузилось");
-            addMessageCard("Не удалось загрузить расписание", message + "\n\nНажми «Открыть сайт», чтобы открыть расписание вручную.");
-            statusView.setText("Ошибка загрузки");
+            summaryView.setText("");
+            LinearLayout errorCard = addMessageCard("Не удалось загрузить расписание", message);
+            TextView openSite = dialogAction("Открыть сайт БелГУ", false, this::openGroupScheduleSite);
+            LinearLayout.LayoutParams siteParams = new LinearLayout.LayoutParams(-1, -2);
+            siteParams.topMargin = dp(10);
+            errorCard.addView(openSite, siteParams);
+            statusView.setText("Не загружено");
         }
     }
 
@@ -7752,7 +7716,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
                 (!line.startsWith("Преподаватель:") && !line.startsWith("Аудитория:"));
     }
 
-    private void addMessageCard(String title, String message) {
+    private LinearLayout addMessageCard(String title, String message) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(15), dp(16), dp(15));
@@ -7778,6 +7742,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
         listLayout.addView(card, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return card;
     }
 
 
@@ -9519,8 +9484,8 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         return new SimpleDateFormat("dd.MM.yyyy", ru).format(Calendar.getInstance().getTime());
     }
 
-    private String nowString() {
-        return new SimpleDateFormat("dd.MM.yyyy HH:mm", ru).format(Calendar.getInstance().getTime());
+    private String timeString() {
+        return new SimpleDateFormat("HH:mm", ru).format(Calendar.getInstance().getTime());
     }
 
     private static class DaySchedule {
