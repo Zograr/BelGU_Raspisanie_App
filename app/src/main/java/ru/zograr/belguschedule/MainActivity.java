@@ -78,6 +78,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -909,6 +910,9 @@ public class MainActivity extends Activity {
     private EntitySchedulePage teacherSchedulePage;
     private EntitySchedulePage auditoriumSchedulePage;
     private String teacherSearchQuery = "";
+    private boolean teacherScheduleFromGroup;
+    private String pendingGroupTeacherName;
+    private ScheduleResult groupScheduleForTeacher;
     private String activeDekanatLogin = "";
     private String activeDekanatPassword = "";
     private String selectedGradesSemester = "";
@@ -1000,7 +1004,7 @@ public class MainActivity extends Activity {
         }
         if (teachersPanelOpen) {
             if (teacherScheduleOpen) {
-                returnToTeacherList();
+                leaveTeacherSchedule();
             } else {
                 hideTeachersPanel();
             }
@@ -1082,26 +1086,12 @@ public class MainActivity extends Activity {
         header.addView(headerTop, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        groupPill = new TextView(this);
-        groupPill.setText("Группа " + scheduleGroup + "  ✎");
-        groupPill.setTextColor(Color.rgb(225, 247, 228));
-        groupPill.setTextSize(13);
-        groupPill.setTypeface(Typeface.DEFAULT_BOLD);
-        groupPill.setPadding(dp(12), dp(5), dp(12), dp(5));
-        groupPill.setBackground(pillBackground(Color.argb(48, 255, 255, 255), Color.argb(70, 255, 255, 255)));
-        headerTop.addView(groupPill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
-        subgroupPill = new TextView(this);
-        subgroupPill.setTextColor(Color.rgb(225, 247, 228));
-        subgroupPill.setTextSize(13);
-        subgroupPill.setTypeface(Typeface.DEFAULT_BOLD);
-        subgroupPill.setPadding(dp(12), dp(5), dp(12), dp(5));
-        subgroupPill.setGravity(Gravity.CENTER);
-        subgroupPill.setBackground(pillBackground(Color.argb(48, 255, 255, 255), Color.argb(70, 255, 255, 255)));
-        LinearLayout.LayoutParams subgroupParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        subgroupParams.setMargins(dp(8), 0, 0, 0);
-        headerTop.addView(subgroupPill, subgroupParams);
+        titleView = new TextView(this);
+        titleView.setText("Расписание");
+        titleView.setTextColor(Color.WHITE);
+        titleView.setTextSize(28);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        headerTop.addView(titleView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
         settingsButton = new TextView(this);
         settingsButton.setGravity(Gravity.CENTER);
@@ -1110,19 +1100,12 @@ public class MainActivity extends Activity {
         settingsButton.setTypeface(Typeface.DEFAULT_BOLD);
         settingsButton.setTextColor(Color.WHITE);
         settingsButton.setContentDescription("Настройки");
-        settingsButton.setBackground(pillBackground(Color.argb(52, 255, 255, 255), Color.argb(90, 255, 255, 255)));
+        styleHeaderControl(settingsButton);
         settingsButton.setOnClickListener(v -> showSettingsPanel());
-        LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(dp(42), dp(42));
-        settingsParams.setMargins(dp(10), 0, 0, 0);
+        addPressAnimation(settingsButton);
+        LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(dp(48), dp(48));
+        settingsParams.setMarginStart(dp(8));
         headerTop.addView(settingsButton, settingsParams);
-
-        titleView = new TextView(this);
-        titleView.setText("Расписание");
-        titleView.setTextColor(Color.WHITE);
-        titleView.setTextSize(28);
-        titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        titleView.setPadding(0, dp(12), 0, 0);
-        header.addView(titleView);
 
         dateView = new TextView(this);
         dateView.setText("Сегодня");
@@ -1136,9 +1119,14 @@ public class MainActivity extends Activity {
         summaryView.setTextColor(Color.WHITE);
         summaryView.setTextSize(15);
         summaryView.setTypeface(Typeface.DEFAULT_BOLD);
-        summaryView.setPadding(0, dp(10), 0, 0);
+        summaryView.setPadding(0, dp(6), 0, 0);
         header.addView(summaryView);
 
+        LinearLayout filters = new LinearLayout(this);
+        filters.setPadding(0, dp(9), 0, 0);
+        header.addView(filters, new LinearLayout.LayoutParams(-1, -2));
+        groupPill = addScheduleFilter(filters, 0, this::showGroupDialog);
+        subgroupPill = addScheduleFilter(filters, 8, this::showSubgroupDialog);
         updateSubgroupUi();
 
         LinearLayout scheduleTabs = new LinearLayout(this);
@@ -1254,6 +1242,27 @@ public class MainActivity extends Activity {
         return SCHEDULE_BASE_URL + group;
     }
 
+    private TextView addScheduleFilter(LinearLayout filters, int margin, Runnable action) {
+        TextView filter = new TextView(this);
+        filter.setTextSize(13);
+        filter.setTypeface(Typeface.DEFAULT_BOLD);
+        filter.setGravity(Gravity.CENTER);
+        filter.setMinHeight(dp(48));
+        filter.setPadding(dp(5), dp(4), dp(5), dp(4));
+        filter.setTextColor(Color.WHITE);
+        styleHeaderControl(filter);
+        filter.setOnClickListener(v -> action.run());
+        addPressAnimation(filter);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.setMarginStart(dp(margin));
+        filters.addView(filter, params);
+        return filter;
+    }
+
+    private void styleHeaderControl(View control) {
+        control.setBackground(pressSurface(0x24ffffff, 0x64ffffff, Color.WHITE));
+    }
+
     private TextView addScheduleTab(LinearLayout row, String title, int margin, Runnable action) {
         TextView tab = new TextView(this);
         tab.setText(title);
@@ -1362,9 +1371,13 @@ public class MainActivity extends Activity {
     }
 
     private void showGroupDialog() {
+        showGroupDialog(scheduleGroup, false);
+    }
+
+    private void showGroupDialog(String initialGroup, boolean fromLesson) {
         final EditText input = new EditText(this);
         input.setSingleLine(true);
-        input.setText(scheduleGroup);
+        input.setText(initialGroup);
         input.setSelectAllOnFocus(true);
         input.setInputType(InputType.TYPE_CLASS_NUMBER);
         input.setTextColor(textMain);
@@ -1374,10 +1387,10 @@ public class MainActivity extends Activity {
 
         AlertDialog dialog = appAlert()
                 .setTitle("Выбор группы")
-                .setMessage("Введи номер своей группы")
+                .setMessage("Введи номер группы")
                 .setView(input)
                 .setNegativeButton("Отмена", null)
-                .setPositiveButton("Сохранить", null)
+                .setPositiveButton("Открыть расписание", null)
                 .create();
 
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -1386,24 +1399,27 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Введи только цифры номера группы", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (newGroup.equals(scheduleGroup)) {
-                dialog.dismiss();
-                return;
-            }
-            scheduleGroup = newGroup;
-            scheduleUrl = buildScheduleUrl(scheduleGroup);
-            selectedGroupMonday = null;
-            getSharedPreferences(PREFS, MODE_PRIVATE)
-                    .edit()
-                    .putString(KEY_GROUP, scheduleGroup)
-                    .apply();
-            updateSubgroupUi();
-            ScheduleWidgetProvider.updateAllWidgets(this);
             dialog.dismiss();
-            reloadScheduleWindow();
+            if (fromLesson) {
+                if (teachersPanelOpen) hideTeachersPanel();
+                if (auditoriumPanelOpen) hideAuditoriumPanel();
+                if (settingsOpen) hideSettingsPanel();
+            }
+            changeScheduleGroup(newGroup);
         }));
         dialog.show();
         tintAlertButtons(dialog);
+    }
+
+    private void changeScheduleGroup(String group) {
+        if (group.equals(scheduleGroup)) return;
+        scheduleGroup = group;
+        scheduleUrl = buildScheduleUrl(group);
+        selectedGroupMonday = null;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_GROUP, group).apply();
+        updateSubgroupUi();
+        ScheduleWidgetProvider.updateAllWidgets(this);
+        reloadScheduleWindow();
     }
 
 
@@ -5082,6 +5098,7 @@ public class MainActivity extends Activity {
         if (teachersPanel == null) {
             buildTeachersPanel();
         }
+        clearGroupTeacherLink();
         teacherScheduleOpen = false;
         refreshTeachersPanelContent(teacherSearchQuery);
         teachersPanelOpen = true;
@@ -5096,6 +5113,7 @@ public class MainActivity extends Activity {
         if (teachersPanel == null) return;
         teachersPanelOpen = false;
         teacherScheduleOpen = false;
+        clearGroupTeacherLink();
         closeTeacherSchedulePage();
         hidePanelWithMotion(teachersPanel);
     }
@@ -5151,6 +5169,8 @@ public class MainActivity extends Activity {
 
         TextView back = new TextView(this);
         back.setText("‹");
+        back.setContentDescription(teacherScheduleOpen && !teacherScheduleFromGroup
+                ? "К списку преподавателей" : "Назад");
         back.setTextColor(textMain);
         back.setTextSize(30);
         back.setGravity(Gravity.CENTER);
@@ -5158,7 +5178,7 @@ public class MainActivity extends Activity {
         back.setBackground(pillBackground(greenSoft, border));
         back.setOnClickListener(v -> {
             if (teacherScheduleOpen) {
-                returnToTeacherList();
+                leaveTeacherSchedule();
             } else {
                 hideTeachersPanel();
             }
@@ -5166,7 +5186,7 @@ public class MainActivity extends Activity {
         top.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         TextView title = new TextView(this);
-        title.setText(teacherScheduleOpen ? "Расписание" : "Преподаватели");
+        title.setText(teacherScheduleOpen ? "Расписание преподавателя" : "Преподаватели");
         title.setTextColor(textMain);
         title.setTextSize(27);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -5316,6 +5336,9 @@ public class MainActivity extends Activity {
                 rebuildTeacherItems();
                 syncTeacherFilters();
                 renderTeacherList(teacherSearchQuery);
+                if (teachersPanelOpen && pendingGroupTeacherName != null) {
+                    resolveGroupTeacherLink(pendingGroupTeacherName);
+                }
             });
         }, "BelGU-TeacherCatalog").start();
     }
@@ -5454,7 +5477,7 @@ public class MainActivity extends Activity {
         for (TeacherItem teacher : teacherItems) {
             if (filtered && !teacherCatalog.matches(teacher.id, teacherFacultyId, teacherDepartmentId)) continue;
             if (byId ? !teacher.id.contains(rawQuery) : !teacherNameMatches(teacher.lookupKey, words)) continue;
-            if (found < teacherVisibleCount) addTeacherCard(teacher);
+            if (found < teacherVisibleCount) addTeacherCard(teacher, false);
             found++;
         }
         if (teacherCatalogSummary != null) {
@@ -5490,7 +5513,7 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    private void addTeacherCard(TeacherItem teacher) {
+    private void addTeacherCard(TeacherItem teacher, boolean allDepartments) {
         LinearLayout card = settingsCard();
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
@@ -5506,7 +5529,8 @@ public class MainActivity extends Activity {
         textBox.addView(name);
 
         TextView subtitle = new TextView(this);
-        String affiliation = teacherAffiliation(teacher);
+        String affiliation = allDepartments && teacherCatalog != null
+                ? teacherCatalog.affiliation(teacher.id, "", "") : teacherAffiliation(teacher);
         subtitle.setText(teacher.id.startsWith("cached:") ? "Из расписания группы"
                 : affiliation.isEmpty() ? "ID " + teacher.id : affiliation + " • ID " + teacher.id);
         subtitle.setTextColor(textMuted);
@@ -5557,6 +5581,52 @@ public class MainActivity extends Activity {
         teachersPanelContent.addView(card);
     }
 
+    private void openTeacherFromGroupSchedule(String teacherName) {
+        String name = teacherName.trim();
+        if (teacherLookupKey(name).isEmpty()) return;
+        if (teachersPanel == null) buildTeachersPanel();
+
+        closeTeacherSchedulePage();
+        teacherScheduleFromGroup = true;
+        groupScheduleForTeacher = currentResult;
+        teacherScheduleOpen = true;
+        teachersPanelOpen = true;
+        refreshTeachersPanelContent("");
+        showPanelWithMotion(teachersPanel);
+        if (teacherCatalog == null) {
+            pendingGroupTeacherName = name;
+            showTeacherScheduleLoading(new TeacherItem("", name), "Загружаю справочник");
+            loadTeacherList();
+        } else {
+            resolveGroupTeacherLink(name);
+        }
+    }
+
+    private void resolveGroupTeacherLink(String name) {
+        pendingGroupTeacherName = null;
+        List<TeacherItem> matches = findCatalogTeachersByName(name);
+        if (matches.size() == 1) {
+            openTeacherSchedule(matches.get(0));
+        } else if (matches.isEmpty()) {
+            showCachedTeacherSchedule(new TeacherItem("cached:" + name, name));
+        } else {
+            teachersPanelContent.removeAllViews();
+            addTeacherMessage("Выберите преподавателя", "В справочнике БелГУ найдено несколько совпадений.");
+            for (TeacherItem teacher : matches) addTeacherCard(teacher, true);
+        }
+    }
+
+    private void clearGroupTeacherLink() {
+        teacherScheduleFromGroup = false;
+        pendingGroupTeacherName = null;
+        groupScheduleForTeacher = null;
+    }
+
+    private void leaveTeacherSchedule() {
+        if (teacherScheduleFromGroup) hideTeachersPanel();
+        else returnToTeacherList();
+    }
+
     private void openTeacherSchedule(TeacherItem teacher) {
         View focus = getCurrentFocus();
         android.view.inputmethod.InputMethodManager keyboard =
@@ -5599,6 +5669,7 @@ public class MainActivity extends Activity {
 
     private void returnToTeacherList() {
         closeTeacherSchedulePage();
+        clearGroupTeacherLink();
         teacherScheduleOpen = false;
         refreshTeachersPanelContent(teacherSearchQuery);
     }
@@ -5631,10 +5702,6 @@ public class MainActivity extends Activity {
             }
         }
         return exact.isEmpty() ? byInitials : exact;
-    }
-
-    private boolean teacherNamesProbablySame(String left, String right) {
-        return teacherNamesProbablySame(teacherLookupKey(left).split(" "), teacherLookupKey(right));
     }
 
     private boolean teacherNamesProbablySame(String[] query, String normalizedName) {
@@ -5977,7 +6044,7 @@ public class MainActivity extends Activity {
         teachersPanelContent.addView(teacherName, nameParams);
 
         TextView note = new TextView(this);
-        note.setText("Пары из сохранённого расписания группы. Полное расписание можно найти по ФИО в списке преподавателей.");
+        note.setText("Полное расписание не найдено в справочнике БелГУ. Здесь показаны пары из расписания группы.");
         note.setTextColor(textMuted);
         note.setTextSize(13);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
@@ -5987,16 +6054,15 @@ public class MainActivity extends Activity {
 
         addTeacherScheduleActionButtons(teacher);
 
-        String cached = getSharedPreferences(PREFS, MODE_PRIVATE).getString(cacheKey(KEY_TEXT), "");
-        List<DaySchedule> days = splitDays(cached == null ? "" : cached);
+        List<DaySchedule> days = groupScheduleForTeacher == null
+                ? splitDays(getSharedPreferences(PREFS, MODE_PRIVATE).getString(cacheKey(KEY_TEXT), ""))
+                : groupScheduleForTeacher.days;
         int found = 0;
 
         for (DaySchedule day : days) {
             List<String> pairs = filterPairsForSubgroup(day.pairs);
             for (String pair : pairs) {
-                String pairTeacher = normalizeTeacherName(pair);
-                if (!teacherNamesProbablySame(pairTeacher, teacher.name)
-                        && !pair.toLowerCase(ru).contains(teacher.name.toLowerCase(ru))) continue;
+                if (!pairIncludesTeacher(pair, teacher.lookupKey)) continue;
                 addCachedTeacherPairCard(day, pair);
                 found++;
             }
@@ -6005,6 +6071,17 @@ public class MainActivity extends Activity {
         if (found == 0) {
             addTeacherMessage("Пары не найдены", "В сохранённом расписании группы этот преподаватель сейчас не найден.");
         }
+    }
+
+    private boolean pairIncludesTeacher(String pair, String lookupKey) {
+        for (String line : parsePairCard(pair).lines) {
+            String pretty = prettifyLessonLine(line);
+            if (!pretty.startsWith("Преподаватель:")) continue;
+            String name = teacherLookupKey(pretty.substring("Преподаватель:".length()));
+            if (name.equals(lookupKey) || teacherNamesProbablySame(name.split(" "), lookupKey)
+                    || teacherNamesProbablySame(lookupKey.split(" "), name)) return true;
+        }
+        return false;
     }
 
 
@@ -6214,22 +6291,7 @@ public class MainActivity extends Activity {
         timeView.setGravity(Gravity.RIGHT);
         top.addView(timeView);
 
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.HORIZONTAL);
-        bottom.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams bottomParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        bottomParams.setMargins(0, dp(6), 0, 0);
-        row.addView(bottom, bottomParams);
-
-        TextView groupView = new TextView(this);
-        String group = teacherGroup(parsed);
-        groupView.setText(group.isEmpty() ? "Группа не указана" : group);
-        groupView.setTextColor(textMuted);
-        groupView.setTextSize(12);
-        groupView.setSingleLine(true);
-        bottom.addView(groupView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
+        addLessonGroupLinks(row, parsed);
         TextView placeView = new TextView(this);
         String place = teacherPlace(parsed)
                 .replace("Аудитория/корпус:", "")
@@ -6239,11 +6301,11 @@ public class MainActivity extends Activity {
         placeView.setTextColor(greenDark);
         placeView.setTextSize(12);
         placeView.setTypeface(Typeface.DEFAULT_BOLD);
-        placeView.setGravity(Gravity.RIGHT);
-        LinearLayout.LayoutParams placeParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        placeParams.setMargins(dp(8), 0, 0, 0);
-        bottom.addView(placeView, placeParams);
+        if (!place.isEmpty()) {
+            LinearLayout.LayoutParams placeParams = new LinearLayout.LayoutParams(-1, -2);
+            placeParams.setMargins(0, dp(5), 0, 0);
+            row.addView(placeView, placeParams);
+        }
 
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -6365,6 +6427,18 @@ public class MainActivity extends Activity {
         return "";
     }
 
+    private static final Pattern LESSON_GROUP = Pattern.compile("(?iu)(?:^|\\s)гр(?:уппа)?\\.?\\s*№?\\s*(\\d{4,12})(?!\\d)");
+
+    private void addLessonGroupLinks(LinearLayout card, ParsedPair parsed) {
+        Set<String> groups = new LinkedHashSet<>();
+        Matcher matcher = LESSON_GROUP.matcher(pairAllText(parsed));
+        while (matcher.find()) groups.add(matcher.group(1));
+        for (String group : groups) {
+            addLessonLink(card, "Группа " + group, "Открыть расписание группы " + group,
+                    () -> showGroupDialog(group, true));
+        }
+    }
+
     private String teacherPlace(ParsedPair parsed) {
         String place = shortPlaceTitle(parsed);
         if (!place.isEmpty()) return "Аудитория/корпус: " + place;
@@ -6444,7 +6518,7 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
-private void showSubgroupDialog() {
+    private void showSubgroupDialog() {
 
         String[] items = {"1 подгруппа", "2 подгруппа", "Все подгруппы"};
         int checked = SUBGROUP_1.equals(selectedSubgroup) ? 0 : SUBGROUP_2.equals(selectedSubgroup) ? 1 : 2;
@@ -6473,19 +6547,21 @@ private void showSubgroupDialog() {
         updateSubgroupUi();
         if (currentResult != null) {
             showSchedule(currentResult, true);
-            statusView.setText("Показана " + subgroupDisplay().toLowerCase(ru) + ".");
+            setLoading(groupLoading);
+            if (!groupLoading) statusView.setText("Подгруппа: " + subgroupDisplay());
         }
         ScheduleWidgetProvider.updateAllWidgets(this);
     }
 
     private void updateSubgroupUi() {
         if (groupPill != null) {
-            groupPill.setText("Группа " + scheduleGroup);
-            groupPill.setContentDescription("Изменить группу " + scheduleGroup);
+            groupPill.setText("Группа " + scheduleGroup + " ▾");
+            groupPill.setContentDescription("Сменить группу. Сейчас: " + scheduleGroup);
         }
         if (subgroupPill != null) {
-            subgroupPill.setText(subgroupDisplayShort());
-            subgroupPill.setContentDescription("Выбор подгруппы: " + subgroupDisplay());
+            subgroupPill.setText(SUBGROUP_ALL.equals(selectedSubgroup) ? "Все подгруппы ▾"
+                    : subgroupDisplayShort() + " ▾");
+            subgroupPill.setContentDescription("Сменить подгруппу. Сейчас: " + subgroupDisplay());
         }
         updateScheduleTabs();
         if (refreshButton != null) refreshButton.setBackground(pressSurface(green, green, Color.WHITE));
@@ -6511,7 +6587,7 @@ private void showSubgroupDialog() {
             dayMenuButton.setText(showWholeWeek ? "Вся неделя" : "Сегодня");
         }
         if (refreshButton != null) {
-            refreshButton.setText(showWholeWeek ? "Проверить изменения" : "Обновить");
+            refreshButton.setText("Обновить");
         }
     }
 
@@ -6566,11 +6642,11 @@ private void showSubgroupDialog() {
         if (themePanel != null) themePanel.setBackgroundColor(background);
         if (teachersPanel != null) teachersPanel.setBackgroundColor(background);
         if (auditoriumPanel != null) auditoriumPanel.setBackgroundColor(background);
-        if (groupPill != null) groupPill.setBackground(pillBackground(Color.argb(48, 255, 255, 255), Color.argb(70, 255, 255, 255)));
-        if (subgroupPill != null) subgroupPill.setBackground(pillBackground(Color.argb(48, 255, 255, 255), Color.argb(70, 255, 255, 255)));
+        if (groupPill != null) styleHeaderControl(groupPill);
+        if (subgroupPill != null) styleHeaderControl(subgroupPill);
         if (settingsButton != null) {
             settingsButton.setText("⚙");
-            settingsButton.setBackground(pillBackground(Color.argb(52, 255, 255, 255), Color.argb(90, 255, 255, 255)));
+            styleHeaderControl(settingsButton);
         }
         if (themeToggleButton != null) {
             themeToggleButton.setText(darkMode ? "☾" : "☀");
@@ -6957,7 +7033,7 @@ private void showSubgroupDialog() {
         titleView.setText("Расписание");
         dateView.setText(today == null ? "Сегодня • " + todayString() : "Сегодня • " + today.displayDate);
         List<String> visiblePairs = today == null ? new ArrayList<>() : filterPairsForSubgroup(today.pairs);
-        summaryView.setText(summaryText(visiblePairs.size(), "Сегодня") + " • " + subgroupDisplay());
+        summaryView.setText(summaryText(visiblePairs.size(), "Сегодня"));
 
         if (visiblePairs.isEmpty()) {
             addMessageCard("Пар не найдено", "Для выбранной подгруппы на сегодня пары не найдены. Проверь режим «Неделя» или переключись на «Все».");
@@ -6985,7 +7061,7 @@ private void showSubgroupDialog() {
             total += count;
             if (count > 0) visibleDays++;
         }
-        summaryView.setText(weekSummaryText(total) + " • " + visibleDays + " дн. • " + subgroupDisplay());
+        summaryView.setText(weekSummaryText(total) + " • " + visibleDays + " дн.");
 
         if (total <= 0) {
             addMessageCard("Пар не найдено", "Для выбранной подгруппы на этой неделе пары не найдены. Можно переключиться на «Все подгруппы».");
@@ -7252,40 +7328,7 @@ private void addWeekPairRow(LinearLayout parent, String pairText, boolean isToda
     timeView.setGravity(Gravity.RIGHT);
     top.addView(timeView);
 
-    LinearLayout bottom = new LinearLayout(this);
-    bottom.setOrientation(LinearLayout.HORIZONTAL);
-    bottom.setGravity(Gravity.CENTER_VERTICAL);
-    LinearLayout.LayoutParams bottomParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-    bottomParams.setMargins(0, dp(6), 0, 0);
-    row.addView(bottom, bottomParams);
-
-    TextView teacherView = new TextView(this);
-    String teacher = extractTeacherTitle(parsed);
-    teacherView.setText(teacher.isEmpty() ? "Преподаватель не указан" : teacher);
-    teacherView.setTextColor(textMuted);
-    teacherView.setTextSize(12);
-    teacherView.setSingleLine(true);
-    bottom.addView(teacherView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
-    TextView placeView = new TextView(this);
-    String placeTitle = shortPlaceTitle(parsed);
-    placeView.setText(placeTitle);
-    placeView.setTextColor(greenDark);
-    placeView.setTextSize(12);
-    placeView.setTypeface(Typeface.DEFAULT_BOLD);
-    placeView.setGravity(Gravity.RIGHT);
-    placeView.setPadding(dp(8), dp(4), dp(8), dp(4));
-
-    String[] roomBuilding = roomBuildingFromParsed(parsed);
-    if (!roomBuilding[0].isEmpty()) {
-        placeView.setBackground(pillBackground(greenSoft, border));
-    }
-
-    LinearLayout.LayoutParams placeParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-    placeParams.setMargins(dp(8), 0, 0, 0);
-    bottom.addView(placeView, placeParams);
+    addGroupLessonLinks(row, parsed);
 
     LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -7320,16 +7363,6 @@ private String extractLessonTitle(ParsedPair parsed) {
         String pretty = prettifyLessonLine(line);
         if (!pretty.startsWith("Аудитория:") && !pretty.startsWith("Преподаватель:") && isLessonLine(pretty)) {
             return pretty;
-        }
-    }
-    return "";
-}
-
-private String extractTeacherTitle(ParsedPair parsed) {
-    for (String line : parsed.lines) {
-        String pretty = prettifyLessonLine(line);
-        if (pretty.startsWith("Преподаватель:")) {
-            return pretty.replace("Преподаватель:", "").trim();
         }
     }
     return "";
@@ -7386,20 +7419,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText) {
     timeParams.setMargins(dp(10), 0, 0, 0);
     head.addView(timeView, timeParams);
 
-    String lessonLine = "";
-    String teacherLine = "";
-    String locationLine = "";
-
-    for (String line : parsed.lines) {
-        String pretty = prettifyLessonLine(line);
-        if (pretty.startsWith("Аудитория:")) {
-            locationLine = pretty;
-        } else if (pretty.startsWith("Преподаватель:")) {
-            teacherLine = pretty;
-        } else if (lessonLine.isEmpty() && isLessonLine(pretty)) {
-            lessonLine = pretty;
-        }
-    }
+    String lessonLine = extractLessonTitle(parsed);
 
     if (!lessonLine.isEmpty()) {
         TextView lessonView = new TextView(this);
@@ -7414,44 +7434,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText) {
         item.addView(lessonView, lessonParams);
     }
 
-    if (!teacherLine.isEmpty()) {
-        TextView teacherView = new TextView(this);
-        teacherView.setText(teacherLine);
-        teacherView.setTextColor(textMuted);
-        teacherView.setTextSize(12);
-        teacherView.setLineSpacing(dp(1), 1.0f);
-        LinearLayout.LayoutParams teacherParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        teacherParams.setMargins(0, dp(6), 0, 0);
-        item.addView(teacherView, teacherParams);
-    }
-
-    if (!locationLine.isEmpty()) {
-        LinearLayout locationWrap = new LinearLayout(this);
-        locationWrap.setOrientation(LinearLayout.HORIZONTAL);
-        locationWrap.setWeightSum(2f);
-        LinearLayout.LayoutParams wrapParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        wrapParams.setMargins(0, dp(8), 0, 0);
-        item.addView(locationWrap, wrapParams);
-
-        String place = locationLine.replaceFirst("(?i)^Аудитория:\\s*", "").trim();
-        String[] parsedRoomBuilding = roomBuildingFromPlace(place);
-        String room = parsedRoomBuilding[0];
-        String building = parsedRoomBuilding[1];
-
-        if (!room.isEmpty()) {
-            LinearLayout roomCard = compactInfoChip("Аудитория", room, roomChipBg, roomChipStroke, greenDark);
-            locationWrap.addView(roomCard, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        }
-
-        if (!building.isEmpty()) {
-            LinearLayout buildingCard = compactInfoChip("Корпус", formatBuildingValue(building), buildingChipBg, buildingChipStroke, buildingChipText);
-            LinearLayout.LayoutParams buildingParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-            if (!room.isEmpty()) buildingParams.setMargins(dp(8), 0, 0, 0);
-            locationWrap.addView(buildingCard, buildingParams);
-        }
-    }
+    addGroupLessonLinks(item, parsed);
 
     LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -7459,31 +7442,75 @@ private void addCompactPairCard(LinearLayout parent, String pairText) {
     parent.addView(item, itemParams);
 }
 
-private LinearLayout compactInfoChip(String label, String value, int bg, int stroke, int valueColor) {
-    LinearLayout card = new LinearLayout(this);
-    card.setOrientation(LinearLayout.VERTICAL);
-    card.setPadding(dp(10), dp(8), dp(10), dp(8));
-    card.setBackground(locationBackground(bg, stroke));
+    private void addGroupLessonLinks(LinearLayout card, ParsedPair parsed) {
+        for (String line : new LinkedHashSet<>(parsed.lines)) {
+            String detail = prettifyLessonLine(line);
+            if (detail.startsWith("Преподаватель:")) {
+                String name = detail.substring("Преподаватель:".length()).trim();
+                if (!name.isEmpty()) {
+                    addLessonLink(card, name, "Расписание преподавателя " + name,
+                            () -> openTeacherFromGroupSchedule(name));
+                }
+            } else if (detail.startsWith("Аудитория:")) {
+                String location = detail.substring("Аудитория:".length()).trim();
+                String[] place = roomBuildingFromPlace(location);
+                if (!place[0].isEmpty() || !place[1].isEmpty()) {
+                    String label = place[0].isEmpty() ? "Корпус " + formatBuildingValue(place[1])
+                            : "Ауд. " + place[0] + (place[1].isEmpty() ? "" : " · корпус " + formatBuildingValue(place[1]));
+                    addLessonLink(card, label, "Расписание аудитории. " + label,
+                            () -> openAuditoriumFromLesson(place[0], place[1]));
+                }
+            }
+        }
+    }
 
-    TextView labelView = new TextView(this);
-    labelView.setText(label);
-    labelView.setTextColor(textMuted);
-    labelView.setTextSize(11);
-    labelView.setTypeface(Typeface.DEFAULT_BOLD);
-    card.addView(labelView);
+    private void addLessonLink(LinearLayout card, String label, String description, Runnable open) {
+        TextView link = new TextView(this);
+        link.setText(label + "  ›");
+        link.setContentDescription(description);
+        link.setTextSize(13);
+        link.setTextColor(greenDark);
+        link.setTypeface(Typeface.DEFAULT_BOLD);
+        link.setGravity(Gravity.CENTER_VERTICAL);
+        link.setMinHeight(dp(48));
+        link.setPadding(dp(10), dp(5), dp(10), dp(5));
+        link.setBackground(pressSurface(greenSoft, border, greenDark));
+        link.setOnClickListener(v -> open.run());
+        addPressAnimation(link);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.setMargins(0, dp(5), 0, 0);
+        card.addView(link, params);
+    }
 
-    TextView valueView = new TextView(this);
-    valueView.setText(value);
-    valueView.setTextColor(valueColor);
-    valueView.setTextSize(15);
-    valueView.setTypeface(Typeface.DEFAULT_BOLD);
-    LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-    valueParams.setMargins(0, dp(2), 0, 0);
-    card.addView(valueView, valueParams);
+    private void openAuditoriumFromLesson(String room, String building) {
+        String[][] matches = AuditoriumLinks.scheduleCandidates(room, building);
+        if (matches.length == 1) {
+            openAuditoriumLink(matches[0]);
+            return;
+        }
+        if (matches.length == 0) {
+            appAlert().setTitle("Расписание аудитории")
+                    .setMessage("Для «" + room + (building.isEmpty() ? "" : " · " + formatBuildingValue(building))
+                            + "» не найдена ссылка БелГУ. Можно выбрать аудиторию в справочнике.")
+                    .setNegativeButton("Закрыть", null)
+                    .setPositiveButton("Справочник", (dialog, which) -> showAuditoriumMenuPanel())
+                    .show();
+            return;
+        }
 
-    return card;
-}
+        String[] labels = new String[matches.length];
+        for (int i = 0; i < matches.length; i++) {
+            labels[i] = matches[i][0] + " · " + matches[i][1]
+                    + (matches[i][3].isEmpty() ? "" : "\n" + matches[i][3]);
+        }
+        appAlert().setTitle("Выбери аудиторию")
+                .setItems(labels, (dialog, index) -> openAuditoriumLink(matches[index]))
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    private void openAuditoriumLink(String[] entry) {
+        showAuditoriumSchedulePanel(entry[0], entry[1], entry[2], false);
+    }
 
 private void addBodyLine(LinearLayout parent, String text, boolean important, int color) {
 
@@ -9155,22 +9182,8 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         subjectParams.setMargins(0, dp(8), 0, 0);
         card.addView(subjectView, subjectParams);
 
-        String group = teacherGroup(parsed);
         String teacher = auditoriumTeacher(parsed);
-
-        if (!group.isEmpty()) {
-            TextView groupView = new TextView(this);
-            groupView.setText(group);
-            groupView.setTextColor(greenDark);
-            groupView.setTextSize(13);
-            groupView.setTypeface(Typeface.DEFAULT_BOLD);
-            groupView.setPadding(dp(10), dp(6), dp(10), dp(6));
-            groupView.setBackground(pillBackground(greenSoft, border));
-            LinearLayout.LayoutParams groupParams = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            groupParams.setMargins(0, dp(8), 0, dp(6));
-            card.addView(groupView, groupParams);
-        }
+        addLessonGroupLinks(card, parsed);
 
         if (!teacher.isEmpty()) {
             TextView teacherView = new TextView(this);
@@ -9224,51 +9237,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
         content.addView(card);
     }
-    private String[] roomBuildingFromParsed(ParsedPair parsed) {
-        String room = "";
-        String building = "";
-
-        for (String line : parsed.lines) {
-            String pretty = prettifyLessonLine(line);
-
-            if (pretty.startsWith("Аудитория:")) {
-                String place = pretty.replaceFirst("(?i)^Аудитория:\\s*", "").trim();
-                String[] parsedPlace = roomBuildingFromPlace(place);
-                if (!parsedPlace[0].isEmpty()) room = parsedPlace[0];
-                if (!parsedPlace[1].isEmpty()) building = parsedPlace[1];
-            }
-
-            if (pretty.startsWith("Корпус:")) {
-                building = pretty.replaceFirst("(?i)^Корпус:\\s*", "").trim();
-            }
-        }
-
-        String all = pairAllText(parsed);
-        Matcher buildingMatcher = Pattern.compile("(?i)(?:учебный\\s+)?корпус\\s*№?\\s*(\\d+)").matcher(all);
-        if (buildingMatcher.find()) {
-            building = buildingMatcher.group(1).trim();
-        }
-
-        if (building.isEmpty()) {
-            Matcher compact = Pattern.compile("(?i)корп\\.?\\s*(\\d+)").matcher(all);
-            if (compact.find()) {
-                building = compact.group(1).trim();
-            }
-        }
-
-        if (!room.isEmpty() && !building.isEmpty()) {
-            return new String[]{room, building};
-        }
-
-        if (!room.isEmpty()) {
-            String[] parsedRoom = roomBuildingFromPlace(room);
-            if (!parsedRoom[0].isEmpty()) room = parsedRoom[0];
-            if (building.isEmpty() && !parsedRoom[1].isEmpty()) building = parsedRoom[1];
-            return new String[]{room, building};
-        }
-
-        return new String[]{"", ""};
-    }
     private String[] roomBuildingFromPlace(String place) {
         String room = place == null ? "" : place.trim();
         String building = "";
@@ -9281,7 +9249,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
                 .trim();
 
         // Полный вариант сайта: «6-13, учебный корпус № 12» или «6-13 корп. 12».
-        Matcher matcher = Pattern.compile("(?i)^(.*?)(?:,\\s*)?(?:учебный\\s+)?корпус\\s*№?\\s*(\\d+.*)$").matcher(room);
+        Matcher matcher = Pattern.compile("(?iu)^(.*?)(?:,\\s*)?(?:учебный\\s+)?корпус\\s*№?\\s*(\\d+.*)$").matcher(room);
         if (matcher.find()) {
             room = matcher.group(1).replaceAll(",\\s*$", "").trim();
             building = matcher.group(2).trim();
@@ -9308,11 +9276,11 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             building = room;
             room = "";
         }
-        if (isHorkinaPlace(place)) {
+        if (building.isEmpty() && isHorkinaPlace(place)) {
             building = "Хоркина";
         }
 
-        room = room.replaceFirst("(?iu)^(?:аудитория|ауд\\.?)\\s*:?\\s*", "")
+        room = room.replaceFirst("(?iu)^(?:аудитория|ауд\\.?)(?=\\s|:|№)\\s*:?\\s*", "")
                 .replaceAll("^[\\s,;:]+|[\\s,;:]+$", "").trim();
         if (!Pattern.compile("[\\p{L}\\p{N}]").matcher(room).find()) room = "";
 

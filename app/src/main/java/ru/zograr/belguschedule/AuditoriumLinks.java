@@ -1010,6 +1010,8 @@ class AuditoriumLinks {
     };
 
     private static final Locale RU = new Locale("ru", "RU");
+    private static final Pattern SCHEDULE_BUILDING_NUMBER = Pattern.compile(
+            "(?iu)^(?:(?:учебный\\s+)?корпус\\s*)?№?\\s*(\\d{1,3})(?:\\s*\\(УСК\\s+часть\\s*\\d+\\))?$");
 
     static int totalCount() { return DATA.length; }
 
@@ -1057,6 +1059,52 @@ class AuditoriumLinks {
         }
         Collections.sort(out, (a, b) -> compareRoomNumbers(a[0], b[0]));
         return out.toArray(new String[0][0]);
+    }
+
+    static String[][] scheduleCandidates(String room, String building) {
+        String roomKey = scheduleRoomKey(room);
+        if (roomKey.isEmpty()) return new String[0][0];
+
+        String rawBuilding = scheduleLabel(building);
+        String buildingKey = normalizeGroup(rawBuilding);
+        Matcher number = SCHEDULE_BUILDING_NUMBER.matcher(rawBuilding);
+        String buildingNumber = number.matches() ? number.group(1) : "";
+        LinkedHashMap<String, String[]> matches = matchScheduleRoom(roomKey, buildingKey, buildingNumber);
+        if (matches.isEmpty() && (roomKey.contains(",") || roomKey.contains(";"))) {
+            for (String part : roomKey.split("[,;]", -1)) {
+                LinkedHashMap<String, String[]> separate = matchScheduleRoom(part, buildingKey, buildingNumber);
+                if (separate.isEmpty()) return new String[0][0];
+                matches.putAll(separate);
+            }
+        }
+        return matches.values().toArray(new String[0][0]);
+    }
+
+    private static LinkedHashMap<String, String[]> matchScheduleRoom(String roomKey, String buildingKey,
+                                                                     String buildingNumber) {
+        LinkedHashMap<String, String[]> matches = new LinkedHashMap<>();
+        for (String[] row : DATA) {
+            if (!roomKey.equals(scheduleRoomKey(row[0]))) continue;
+            String name = normalizeGroup(scheduleLabel(safe(row, 4)));
+            boolean matchingNumber = !buildingNumber.isEmpty() && buildingNumber.equals(safe(row, 3))
+                    && name.equals("учебный корпус " + buildingNumber);
+            if (!buildingKey.isEmpty() && !matchingNumber && !buildingKey.equals(name)
+                    && !buildingKey.equals(normalizeGroup(scheduleLabel(row[1])))) continue;
+            String url = safe(row, 2);
+            if (!url.isEmpty()) matches.put(url, compactRow(row));
+        }
+        return matches;
+    }
+
+    private static String scheduleRoomKey(String value) {
+        return scheduleLabel(value).toLowerCase(RU).replace('ё', 'е')
+                .replaceFirst("^(?:аудитория|ауд\\.?)(?=\\s|:|№)\\s*[:№]?\\s*", "")
+                .replaceFirst("^№", "").replaceAll("\\s+", "");
+    }
+
+    private static String scheduleLabel(String value) {
+        return value == null ? "" : value.replace('\u00a0', ' ').replace('\u202f', ' ')
+                .replace('–', '-').replace('—', '-').replace('−', '-').trim();
     }
 
     static String[] buildings() {
