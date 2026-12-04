@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Расписание БелГУ</string>
+    <string name="schedule_url">https://bsuedu.ru/bsu/education/schedule/groups/index.php?group=90002595</string>
+    <string name="github_owner">Zograr</string>
+    <string name="github_repo">BelGU_Raspisanie_App</string>
+    <string name="widget_next_name">Расписание: ближайшая пара</string>
+    <string name="widget_compact_name">Расписание: компактный</string>
+    <string name="widget_today_name">Расписание: сегодня</string>
+    <string name="widget_time_name">Расписание: время пары</string>
+</resources>

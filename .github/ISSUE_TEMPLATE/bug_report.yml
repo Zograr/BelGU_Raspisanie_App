@@ -1,0 +1,43 @@
+name: Сообщить об ошибке
+description: Расскажите, где и при каких действиях возникает ошибка.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Задачи видны всем. Перед публикацией уберите со скриншотов логины, пароли,
+        оценки и другие личные данные.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Где возникает ошибка
+      options:
+        - Расписание группы
+        - Расписание преподавателя или аудитории
+        - Виджеты
+        - Журнал оценок
+        - Настройки или обновление
+        - Другое
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия приложения
+      description: Указана внизу настроек.
+      placeholder: 1.21.6
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Как повторить ошибку
+      description: Опишите действия, фактический результат и что должно было произойти.
+      placeholder: Открыл вкладку «Неделя», нажал стрелку вправо и увидел …
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Дополнительные детали
+      description: При необходимости добавьте скриншот, модель телефона, версию Android, дату пары или номер аудитории.
