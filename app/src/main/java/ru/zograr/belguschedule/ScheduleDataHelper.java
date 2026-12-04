@@ -39,6 +39,8 @@ class ScheduleDataHelper {
     private static final String KEY_NEXT_WEEK = "preview_week";
     private static final String KEY_NEXT_TEXT = "preview_text";
     private static final String KEY_NEXT_UPDATED = "preview_updated";
+    private static final String KEY_BROWSED_WEEKS = "browsed_weeks";
+    private static final int MAX_BROWSED_WEEKS = 8;
     private static final int MAX_RESPONSE_CHARS = 2_000_000;
     private static final Pattern PAGE_WEEK = Pattern.compile(
             "(?is)<(?:span|input)\\b(?=[^>]*\\bid\\s*=\\s*['\"]week['\"])(?=[^>]*\\bname\\s*=\\s*['\"](\\d{16})['\"])[^>]*>");
@@ -186,28 +188,45 @@ class ScheduleDataHelper {
         return true;
     }
 
-    static CachedSchedule scheduleCache(Context context, String group, boolean preview, String week) {
+    static CachedSchedule scheduleCache(Context context, String group, boolean exactWeek, String week) {
         SharedPreferences prefs = prefs(context);
         String legacyText = prefs.getString(cacheKey(KEY_TEXT, group), "");
-        boolean storedPreviewMatches = week.equals(prefs.getString(cacheKey(KEY_NEXT_WEEK, group), ""));
-        if (storedPreviewMatches && (preview || !matchesWeek(legacyText, week))) {
-            String next = prefs.getString(cacheKey(KEY_NEXT_TEXT, group), "");
-            if (!next.isEmpty()) {
-                return new CachedSchedule(weekDate(week, 0), next,
-                        prefs.getString(cacheKey(KEY_NEXT_UPDATED, group), ""));
-            }
+        String oldDate = prefs.getString(cacheKey(KEY_DATE, group), todayString());
+        String oldUpdated = prefs.getString(cacheKey(KEY_UPDATED, group), "");
+        if (matchesWeek(legacyText, week)) return new CachedSchedule(oldDate, legacyText, oldUpdated);
+
+        String savedText = prefs.getString(cacheKey(KEY_TEXT + "_" + week, group), "");
+        if (!savedText.isEmpty()) {
+            return new CachedSchedule(weekDate(week, 0), savedText,
+                    prefs.getString(cacheKey(KEY_UPDATED + "_" + week, group), ""));
         }
-        if (preview) return new CachedSchedule(weekDate(week, 0), "", "");
-        return new CachedSchedule(prefs.getString(cacheKey(KEY_DATE, group), todayString()), legacyText,
-                prefs.getString(cacheKey(KEY_UPDATED, group), ""));
+        if (week.equals(prefs.getString(cacheKey(KEY_NEXT_WEEK, group), ""))) {
+            String next = prefs.getString(cacheKey(KEY_NEXT_TEXT, group), "");
+            if (!next.isEmpty()) return new CachedSchedule(weekDate(week, 0), next,
+                    prefs.getString(cacheKey(KEY_NEXT_UPDATED, group), ""));
+        }
+        return exactWeek ? new CachedSchedule(weekDate(week, 0), "", "")
+                : new CachedSchedule(oldDate, legacyText, oldUpdated);
     }
 
-    static void savePreviewSchedule(Context context, String group, String week, String text) {
-        prefs(context).edit()
-                .putString(cacheKey(KEY_NEXT_WEEK, group), week)
-                .putString(cacheKey(KEY_NEXT_TEXT, group), text)
-                .putString(cacheKey(KEY_NEXT_UPDATED, group), nowString())
-                .apply();
+    static synchronized void saveBrowsedWeek(Context context, String group, String week, String text) {
+        SharedPreferences prefs = prefs(context);
+        String indexKey = cacheKey(KEY_BROWSED_WEEKS, group);
+        List<String> recent = new ArrayList<>();
+        recent.add(week);
+        SharedPreferences.Editor edit = prefs.edit();
+        for (String saved : prefs.getString(indexKey, "").split(",")) {
+            if (saved.isEmpty() || saved.equals(week)) continue;
+            if (recent.size() < MAX_BROWSED_WEEKS) {
+                recent.add(saved);
+            } else {
+                edit.remove(cacheKey(KEY_TEXT + "_" + saved, group));
+                edit.remove(cacheKey(KEY_UPDATED + "_" + saved, group));
+            }
+        }
+        edit.putString(indexKey, android.text.TextUtils.join(",", recent))
+                .putString(cacheKey(KEY_TEXT + "_" + week, group), text)
+                .putString(cacheKey(KEY_UPDATED + "_" + week, group), nowString()).apply();
     }
 
     static final class CachedSchedule {
