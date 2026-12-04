@@ -1,0 +1,23 @@
+package ru.zograr.belguschedule;
+
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.Context;
+
+public class ScheduleTimeWidgetProvider extends AppWidgetProvider {
+    @Override
+    public void onUpdate(Context context, AppWidgetManager manager, int[] appWidgetIds) {
+        ScheduleWidgetProvider.updateTimeWidgets(context, manager, appWidgetIds);
+        DailyUpdateReceiver.scheduleDailyUpdate(context);
+    }
+
+    @Override
+    public void onEnabled(Context context) {
+        DailyUpdateReceiver.scheduleDailyUpdate(context);
+    }
+
+    @Override
+    public void onDisabled(Context context) {
+        DailyUpdateReceiver.scheduleDailyUpdate(context);
+    }
+}
