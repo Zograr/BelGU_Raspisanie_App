@@ -236,7 +236,7 @@ class ScheduleDataHelper {
 
         CachedSchedule(String date, String text, String updated) {
             this.date = date;
-            this.text = text;
+            this.text = removeInlineImagePlaceholders(text);
             this.updated = updated;
         }
     }
@@ -351,7 +351,13 @@ class ScheduleDataHelper {
         String prepared = html.replaceAll("(?i)<br\\s*/?>", " ");
         CharSequence value = android.os.Build.VERSION.SDK_INT >= 24
                 ? Html.fromHtml(prepared, Html.FROM_HTML_MODE_LEGACY) : Html.fromHtml(prepared);
-        return value.toString().replace('\u00A0', ' ').replaceAll("\\s+", " ").trim();
+        return removeInlineImagePlaceholders(value.toString())
+                .replace('\u00A0', ' ').replaceAll("\\s+", " ").trim();
+    }
+
+    private static String removeInlineImagePlaceholders(String text) {
+        // Html.fromHtml represents the site's tooltip images as U+FFFC in plain text.
+        return text.replace("\uFFFC", "");
     }
 
     private static void appendLine(StringBuilder result, String line) {

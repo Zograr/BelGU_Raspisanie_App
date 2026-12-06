@@ -1106,7 +1106,7 @@ public class MainActivity extends Activity {
         headerTop.addView(settingsButton, settingsParams);
 
         android.content.res.Configuration configuration = getResources().getConfiguration();
-        boolean stackHeader = configuration.screenWidthDp / configuration.fontScale < 296;
+        boolean stackHeader = configuration.screenWidthDp / configuration.fontScale < 368;
         LinearLayout heading = new LinearLayout(this);
         heading.setOrientation(stackHeader ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         heading.setGravity(Gravity.CENTER_VERTICAL);
@@ -1124,10 +1124,21 @@ public class MainActivity extends Activity {
 
         LinearLayout headingActions = new LinearLayout(this);
         headingActions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        heading.addView(headingActions, new LinearLayout.LayoutParams(stackHeader ? -1 : -2, -2));
+        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(-2, -2);
+        actionsParams.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        heading.addView(headingActions, actionsParams);
         TextView directory = addHeaderAction(headingActions, "Справочники", "Справочники", -2, this::showDirectoryDialog);
         directory.setTextSize(13);
-        directory.setPadding(dp(6), 0, dp(6), 0);
+        directory.setPadding(dp(6), dp(3), dp(6), dp(3));
+        LinearLayout.LayoutParams directoryParams = (LinearLayout.LayoutParams) directory.getLayoutParams();
+        directoryParams.weight = 1;
+
+        TextView site = addHeaderAction(headingActions, "Сайт", "Открыть расписание группы на сайте БелГУ", -2,
+                this::openGroupScheduleSite);
+        site.setTextSize(13);
+        site.setPadding(dp(8), dp(3), dp(8), dp(3));
+        site.setMinWidth(dp(48));
+
         refreshButton = addHeaderAction(headingActions, "↻", "Обновить расписание", dp(44), this::refreshSchedule);
         refreshButton.setTextSize(23);
 
@@ -1240,7 +1251,8 @@ public class MainActivity extends Activity {
         button.setOnClickListener(v -> action.run());
         addPressAnimation(button);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !label.equals(description)) button.setTooltipText(description);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, dp(44));
+        button.setMinHeight(dp(44));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.setMarginStart(dp(6));
         row.addView(button, params);
         return button;
@@ -1584,10 +1596,6 @@ public class MainActivity extends Activity {
         addDirectoryChoice(content, "Аудитории", "Выбор корпуса и аудитории", () -> {
             dialog.dismiss();
             showAuditoriumMenuPanel();
-        });
-        addDirectoryChoice(content, "Расписание на сайте", "Открыть выбранную группу на сайте БелГУ", () -> {
-            dialog.dismiss();
-            openGroupScheduleSite();
         });
         dialog.show();
     }
