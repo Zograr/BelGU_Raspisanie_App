@@ -10,6 +10,7 @@ import android.graphics.Color;
 import android.view.View;
 import android.widget.RemoteViews;
 
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -97,7 +98,9 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
     private static void updateWidgets(Context context, AppWidgetManager manager, int[] ids, WidgetType type) {
         if (ids == null || ids.length == 0) return;
 
-        ScheduleDataHelper.WidgetPair pair = ScheduleDataHelper.nearestPair(context);
+        WidgetPreview preview = nextWeekPreview(context);
+        ScheduleDataHelper.WidgetPair pair = preview == null
+                ? ScheduleDataHelper.nearestPair(context) : preview.firstPair(context, type == WidgetType.NEXT);
         WidgetTheme theme = WidgetTheme.from(context);
 
         for (int id : ids) {
@@ -106,12 +109,15 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
             if (type == WidgetType.COMPACT) {
                 views = buildCompactWidget(context, pair, theme);
             } else if (type == WidgetType.TODAY) {
-                views = buildTodayWidget(context, pair, theme,
+                views = buildTodayWidget(context, pair, preview, theme,
                         manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180));
             } else if (type == WidgetType.TIME) {
                 views = buildTimeWidget(context, pair, theme);
             } else {
                 views = buildNextWidget(context, pair, theme);
+            }
+            if (type != WidgetType.TODAY) {
+                views.setContentDescription(R.id.widget_status, preview == null ? pair.status : preview.description());
             }
 
             Intent intent = new Intent(context, MainActivity.class);
@@ -189,7 +195,7 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         return views;
     }
     private static RemoteViews buildTodayWidget(Context context, ScheduleDataHelper.WidgetPair pair,
-                                                WidgetTheme theme, int height) {
+                                                WidgetPreview preview, WidgetTheme theme, int height) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_today_schedule);
         theme.applyBase(views);
         theme.text(views, R.id.widget_today_title, theme.main);
@@ -198,12 +204,13 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         theme.text(views, R.id.widget_updated, theme.muted);
         views.removeAllViews(R.id.widget_pairs_container);
 
-        ScheduleDataHelper.DaySchedule today = todaySchedule(context);
-        views.setTextViewText(R.id.widget_today_title, today == null ? "Сегодня" : today.dayName);
-        views.setTextViewText(R.id.widget_today_date,
-                today == null ? ScheduleDataHelper.todayString() : today.displayDate);
+        ScheduleDataHelper.DaySchedule day = preview == null ? todaySchedule(context) : preview.firstDay;
+        views.setTextViewText(R.id.widget_today_title, day != null ? day.dayName
+                : preview == null ? "Сегодня" : "След. неделя");
+        views.setTextViewText(R.id.widget_today_date, day != null ? day.displayDate
+                : preview == null ? ScheduleDataHelper.todayString() : preview.weekStart);
 
-        List<String> pairs = todayPairs(context, today);
+        List<String> pairs = preview == null ? todayPairs(context, day) : preview.pairs;
         int visible = Math.min(pairs.size(), Math.max(1, (height - 59) / 30));
         boolean showSubgroup = ScheduleDataHelper.SUBGROUP_ALL.equals(ScheduleDataHelper.subgroup(context));
         for (int i = 0; i < visible; i++) {
@@ -215,7 +222,8 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
 
         if (pairs.isEmpty()) {
             views.addView(R.id.widget_pairs_container,
-                    todayRow(context, theme, "Пар на сегодня не найдено", "", ""));
+                    todayRow(context, theme, preview == null ? "Пар на сегодня не найдено"
+                            : preview.emptyMessage(), "", ""));
         }
 
         int remaining = pairs.size() - visible;
@@ -243,7 +251,7 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
 
     private static ScheduleDataHelper.DaySchedule todaySchedule(Context context) {
         String group = ScheduleDataHelper.group(context);
-        String cached = ScheduleDataHelper.scheduleCache(context, group, false, ScheduleDataHelper.currentWeekKey()).text;
+        String cached = ScheduleDataHelper.scheduleCache(context, group, true, ScheduleDataHelper.currentWeekKey()).text;
 
         if (cached.trim().isEmpty()) return null;
 
@@ -271,6 +279,72 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         if (today == null) return Collections.emptyList();
         return ScheduleDataHelper.filterPairsForSubgroup(today.pairs, ScheduleDataHelper.subgroup(context));
     }
+
+    private static WidgetPreview nextWeekPreview(Context context) {
+        Calendar date = Calendar.getInstance();
+        String group = ScheduleDataHelper.group(context);
+        String subgroup = ScheduleDataHelper.subgroup(context);
+        String week = ScheduleDataHelper.weekKey(date, false);
+        String current = ScheduleDataHelper.scheduleCache(context, group, true, week).text;
+        if (!ScheduleDataHelper.shouldPreviewNextWeek(current, date, subgroup)) return null;
+
+        String nextWeek = ScheduleDataHelper.nextWeekKey(date);
+        ScheduleDataHelper.CachedSchedule next = ScheduleDataHelper.scheduleCache(context, group, true, nextWeek);
+        String weekStart = ScheduleDataHelper.weekDate(nextWeek, 0);
+        if (!ScheduleDataHelper.matchesWeek(next.text, nextWeek)) {
+            return new WidgetPreview(weekStart, null, Collections.emptyList(), false, "");
+        }
+        for (ScheduleDataHelper.DaySchedule day : ScheduleDataHelper.splitDays(ScheduleDataHelper.cleanupSection(next.text))) {
+            List<String> pairs = ScheduleDataHelper.filterPairsForSubgroup(day.pairs, subgroup);
+            if (!pairs.isEmpty()) return new WidgetPreview(weekStart, day, pairs, true, next.updated);
+        }
+        Calendar nextMonday = ScheduleDataHelper.calendarMonday(date, false);
+        nextMonday.add(Calendar.DATE, 7);
+        boolean knownEmpty = ScheduleDataHelper.shouldPreviewNextWeek(next.text, nextMonday, subgroup);
+        return new WidgetPreview(weekStart, null, Collections.emptyList(), knownEmpty, next.updated);
+    }
+
+    private static class WidgetPreview {
+        final String weekStart;
+        final ScheduleDataHelper.DaySchedule firstDay;
+        final List<String> pairs;
+        final boolean loaded;
+        final String updated;
+
+        WidgetPreview(String weekStart, ScheduleDataHelper.DaySchedule firstDay, List<String> pairs,
+                      boolean loaded, String updated) {
+            this.weekStart = weekStart;
+            this.firstDay = firstDay;
+            this.pairs = pairs;
+            this.loaded = loaded;
+            this.updated = updated;
+        }
+
+        String emptyMessage() {
+            return loaded ? "На следующей неделе пар нет" : "Следующая неделя ещё не загружена";
+        }
+
+        String description() {
+            return firstDay == null ? "Следующая неделя с " + weekStart
+                    : firstDay.dayName + ", " + firstDay.displayDate;
+        }
+
+        ScheduleDataHelper.WidgetPair firstPair(Context context, boolean wide) {
+            String date = firstDay == null ? weekStart : firstDay.displayDate;
+            String shortDate = date.substring(0, 5);
+            String status = wide ? (firstDay == null ? "С " + shortDate : firstDay.dayName + ", " + shortDate)
+                    : shortDate;
+            String lastUpdate = loaded ? ScheduleDataHelper.updatedText(updated)
+                    : ScheduleDataHelper.autoUpdateText(context);
+            if (pairs.isEmpty()) {
+                return new ScheduleDataHelper.WidgetPair(status, loaded ? "Пар нет" : "Нет данных",
+                        emptyMessage(), "", lastUpdate);
+            }
+            ScheduleDataHelper.PairInfo info = ScheduleDataHelper.parsePair(pairs.get(0));
+            return new ScheduleDataHelper.WidgetPair(status, info.time, info.lesson, info.place, lastUpdate);
+        }
+    }
+
     private static String widgetLessonFromText(String lesson, boolean showSubgroup) {
         String clean = safe(lesson)
                 .replace('\n', ' ')

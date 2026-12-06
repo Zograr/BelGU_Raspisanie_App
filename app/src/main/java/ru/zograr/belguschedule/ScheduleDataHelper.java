@@ -55,6 +55,7 @@ class ScheduleDataHelper {
             "(?iu)^(\\d{2}\\.\\d{2}\\.\\d{4}\\s+(?:Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье))(?:\\s*\\(сегодня\\))?");
     private static final Pattern PAIR_HEADING = Pattern.compile("(?iu)^\\d{1,2}\\s*пара$");
     private static final Pattern PAIR_TIME = Pattern.compile("^\\d{1,2}:\\d{2}\\s*-\\s*\\d{1,2}:\\d{2}$");
+    private static final Pattern NO_LESSONS = Pattern.compile("(?imu)^Нет занятий[.!]?$");
 
     static String group(Context context) {
         return prefs(context).getString(KEY_GROUP, DEFAULT_GROUP);
@@ -74,7 +75,7 @@ class ScheduleDataHelper {
 
     static WidgetPair nearestPair(Context context) {
         String group = group(context);
-        CachedSchedule saved = scheduleCache(context, group, false, currentWeekKey());
+        CachedSchedule saved = scheduleCache(context, group, true, currentWeekKey());
         String cached = saved.text;
         String updated = saved.updated;
 
@@ -166,6 +167,12 @@ class ScheduleDataHelper {
         return weekKey(Calendar.getInstance(), false);
     }
 
+    static String nextWeekKey(Calendar date) {
+        Calendar next = (Calendar) date.clone();
+        next.add(Calendar.DATE, 7);
+        return weekKey(next, false);
+    }
+
     static String weekDate(String week, int offset) {
         return week.substring(offset, offset + 2) + "." + week.substring(offset + 2, offset + 4)
                 + "." + week.substring(offset + 4, offset + 8);
@@ -176,16 +183,42 @@ class ScheduleDataHelper {
     }
 
     static boolean matchesWeek(String text, String week) {
-        List<DaySchedule> days = splitDays(text);
+        return text != null && matchesWeek(splitDays(text), week);
+    }
+
+    private static boolean matchesWeek(List<DaySchedule> days, String week) {
         if (days.isEmpty()) return false;
-        String start = week.substring(4, 8) + week.substring(2, 4) + week.substring(0, 2);
-        String end = week.substring(12, 16) + week.substring(10, 12) + week.substring(8, 10);
+        String start = sortableDate(weekDate(week, 0));
+        String end = sortableDate(weekDate(week, 8));
         for (DaySchedule day : days) {
-            String date = day.displayDate;
-            String sortable = date.substring(6, 10) + date.substring(3, 5) + date.substring(0, 2);
+            String sortable = sortableDate(day.displayDate);
             if (sortable.compareTo(start) < 0 || sortable.compareTo(end) > 0) return false;
         }
         return true;
+    }
+
+    static boolean shouldPreviewNextWeek(String currentWeekText, Calendar date, String subgroup) {
+        String text = cleanupSection(currentWeekText);
+        List<DaySchedule> days = splitDays(text);
+        if (!matchesWeek(days, weekKey(date, false))) return false;
+
+        SimpleDateFormat format = new SimpleDateFormat("yyyyMMdd", Locale.ROOT);
+        format.setTimeZone(date.getTimeZone());
+        String today = format.format(date.getTime());
+        boolean hasKnownSchedule = NO_LESSONS.matcher(text).find();
+        for (DaySchedule day : days) {
+            if (day.pairs.isEmpty()) continue;
+            hasKnownSchedule = true;
+            if (sortableDate(day.displayDate).compareTo(today) >= 0
+                    && !filterPairsForSubgroup(day.pairs, subgroup).isEmpty()) {
+                return false;
+            }
+        }
+        return hasKnownSchedule;
+    }
+
+    private static String sortableDate(String date) {
+        return date.substring(6, 10) + date.substring(3, 5) + date.substring(0, 2);
     }
 
     static CachedSchedule scheduleCache(Context context, String group, boolean exactWeek, String week) {
@@ -574,10 +607,10 @@ class ScheduleDataHelper {
     }
 
     static String extractSubgroupFromLine(String line) {
-        Matcher direct = Pattern.compile("(?i)\\b([12])\\s*подгруппа\\b").matcher(line);
+        Matcher direct = Pattern.compile("(?iu)(?<![\\p{L}\\p{N}_])([12])\\s*подгруппа(?![\\p{L}\\p{N}_])").matcher(line);
         if (direct.find()) return direct.group(1);
 
-        Matcher shortForm = Pattern.compile("(?i)п/г\\s*([12])\\b").matcher(line);
+        Matcher shortForm = Pattern.compile("(?iu)п/г\\s*([12])\\b").matcher(line);
         if (shortForm.find()) return shortForm.group(1);
 
         return null;

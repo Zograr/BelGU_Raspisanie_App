@@ -10,6 +10,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import java.io.IOException;
+import java.util.Calendar;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -41,28 +42,60 @@ public class ScheduleRefreshJob extends JobService {
     public boolean onStartJob(JobParameters params) {
         active.put(params.getJobId(), params);
         String group = ScheduleDataHelper.group(this);
+        String subgroup = ScheduleDataHelper.subgroup(this);
+        Calendar date = Calendar.getInstance();
+        String currentWeek = ScheduleDataHelper.weekKey(date, false);
+        String nextWeek = ScheduleDataHelper.nextWeekKey(date);
+        ScheduleDataHelper.CachedSchedule previousNext =
+                ScheduleDataHelper.scheduleCache(this, group, true, nextWeek);
         long revision = ScheduleDataHelper.cacheRevision(this, group);
         new Thread(() -> {
-            String text;
-            try {
-                text = ScheduleDataHelper.fetchScheduleText(group);
-            } catch (IOException e) {
-                main.post(() -> complete(params, group, revision, null));
-                return;
+            String current = fetchWeek(group, currentWeek);
+            if (current != null) {
+                main.post(() -> saveCurrent(params, group, currentWeek, revision, current));
             }
-            main.post(() -> complete(params, group, revision, text));
+            int weekday = date.get(Calendar.DAY_OF_WEEK);
+            String knownCurrent = current != null ? current
+                    : ScheduleDataHelper.scheduleCache(this, group, true, currentWeek).text;
+            Calendar tomorrow = (Calendar) date.clone();
+            tomorrow.add(Calendar.DATE, 1);
+            boolean fetchNext = weekday == Calendar.FRIDAY || weekday == Calendar.SATURDAY
+                    || weekday == Calendar.SUNDAY
+                    || ScheduleDataHelper.shouldPreviewNextWeek(knownCurrent, date, subgroup)
+                    || ScheduleDataHelper.shouldPreviewNextWeek(knownCurrent, tomorrow, subgroup);
+            String next = fetchNext ? fetchWeek(group, nextWeek) : null;
+            boolean retry = current == null || fetchNext && next == null;
+            main.post(() -> complete(params, group, nextWeek, previousNext, next, retry));
         }, "BelGUScheduleRefresh").start();
         return true;
     }
 
-    private void complete(JobParameters params, String group, long revision, String text) {
-        if (active.get(params.getJobId()) != params) return;
-        active.remove(params.getJobId());
-        if (text != null) {
+    private String fetchWeek(String group, String week) {
+        try {
+            return ScheduleDataHelper.fetchScheduleText(group, week);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private void saveCurrent(JobParameters params, String group, String week, long revision, String text) {
+        if (active.get(params.getJobId()) == params && week.equals(ScheduleDataHelper.currentWeekKey())) {
             ScheduleDataHelper.saveFetchedScheduleIfCurrent(this, group, revision, text);
         }
+    }
+
+    private void complete(JobParameters params, String group, String nextWeek,
+                          ScheduleDataHelper.CachedSchedule previousNext, String next, boolean retry) {
+        if (active.get(params.getJobId()) != params) return;
+        active.remove(params.getJobId());
+        if (next != null && group.equals(ScheduleDataHelper.group(this))) {
+            ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, group, true, nextWeek);
+            if (saved.text.equals(previousNext.text) && saved.updated.equals(previousNext.updated)) {
+                ScheduleDataHelper.saveBrowsedWeek(this, group, nextWeek, next);
+            }
+        }
         ScheduleWidgetProvider.updateAllWidgets(this);
-        jobFinished(params, text == null && params.getJobId() == DAILY_JOB);
+        jobFinished(params, retry && params.getJobId() == DAILY_JOB);
     }
 
     @Override

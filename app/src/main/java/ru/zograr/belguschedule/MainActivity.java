@@ -839,7 +839,8 @@ public class MainActivity extends Activity {
     private boolean groupExtractScheduled;
     private boolean groupDirectRequest;
     private Calendar selectedGroupMonday;
-    private String groupRequestedWeek = "";
+    private String groupDisplayedWeek = "";
+    private String groupFetchWeek = "";
     private String renderedScheduleMoment = "";
     private ScrollView scheduleScroll;
     private TextView todayModeTab;
@@ -1282,9 +1283,9 @@ public class MainActivity extends Activity {
         selectedGroupMonday = null;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_SHOW_WEEK, wholeWeek).apply();
         updateScheduleTabs();
-        if (!groupRequestedWeek.equals(resolvedGroupWeek(Calendar.getInstance()))
+        if (!groupDisplayedWeek.equals(resolvedGroupWeek(Calendar.getInstance()))
                 || (wholeWeek && currentResult != null
-                && !ScheduleDataHelper.matchesWeek(currentResult.fullText, groupRequestedWeek))) {
+                && !ScheduleDataHelper.matchesWeek(currentResult.fullText, groupDisplayedWeek))) {
             reloadScheduleWindow();
         } else if (currentResult != null) {
             showSchedule(currentResult);
@@ -1325,13 +1326,14 @@ public class MainActivity extends Activity {
         styleScheduleTab(previousGroupWeek, false);
         styleScheduleTab(nextGroupWeek, false);
 
-        String week = resolvedGroupWeek(date);
-        boolean sunday = date.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY;
-        boolean canReturn = showWholeWeek && !week.equals(ScheduleDataHelper.weekKey(date, true));
-        String period = showWholeWeek ? ScheduleDataHelper.weekLabel(week) : "Сегодня • " + todayString();
-        String returnLabel = sunday ? "Вернуться к ближайшей неделе группы" : "Вернуться к текущей неделе группы";
-        dateView.setMinHeight(dp(showWholeWeek ? 44 : 34));
-        dateView.setGravity(showWholeWeek ? Gravity.CENTER : Gravity.CENTER_VERTICAL | Gravity.START);
+        String week = groupDisplayedWeek.isEmpty() ? resolvedGroupWeek(date) : groupDisplayedWeek;
+        boolean canReturn = showWholeWeek && selectedGroupMonday != null;
+        boolean showRange = showWholeWeek || week.equals(ScheduleDataHelper.nextWeekKey(date));
+        String period = showRange ? ScheduleDataHelper.weekLabel(week) : "Сегодня • " + todayString();
+        String returnLabel = canReturn && automaticGroupWeek(date).equals(ScheduleDataHelper.nextWeekKey(date))
+                ? "Вернуться к ближайшей неделе группы" : "Вернуться к текущей неделе группы";
+        dateView.setMinHeight(dp(showRange ? 44 : 34));
+        dateView.setGravity(showRange ? Gravity.CENTER : Gravity.CENTER_VERTICAL | Gravity.START);
         dateView.setText(canReturn ? period + "  ↺" : period);
         dateView.setTextColor(canReturn ? greenDark : textMain);
         dateView.setBackground(canReturn ? pressSurface(greenSoft, border, greenDark) : null);
@@ -1343,11 +1345,14 @@ public class MainActivity extends Activity {
 
     private void stepGroupWeek(int direction) {
         Calendar date = Calendar.getInstance();
-        Calendar monday = selectedGroupMonday == null ? ScheduleDataHelper.calendarMonday(date, true)
-                : selectedGroupMonday;
+        String automaticWeek = automaticGroupWeek(date);
+        Calendar monday = selectedGroupMonday == null ? ScheduleDataHelper.calendarMonday(date, false)
+                : (Calendar) selectedGroupMonday.clone();
+        if (selectedGroupMonday == null && groupDisplayedWeek.equals(ScheduleDataHelper.nextWeekKey(date))) {
+            monday.add(Calendar.DATE, 7);
+        }
         monday.add(Calendar.DATE, direction * 7);
-        selectedGroupMonday = ScheduleDataHelper.weekKey(monday, false).equals(ScheduleDataHelper.weekKey(date, true))
-                ? null : monday;
+        selectedGroupMonday = ScheduleDataHelper.weekKey(monday, false).equals(automaticWeek) ? null : monday;
         reloadScheduleWindow();
         animateScheduleCards();
     }
@@ -6576,7 +6581,9 @@ public class MainActivity extends Activity {
                 .putString(KEY_SUBGROUP, selectedSubgroup)
                 .apply();
         updateSubgroupUi();
-        if (currentResult != null) {
+        if (!groupDisplayedWeek.equals(resolvedGroupWeek(Calendar.getInstance()))) {
+            reloadScheduleWindow();
+        } else if (currentResult != null) {
             showSchedule(currentResult);
             setLoading(groupLoading);
         }
@@ -6719,8 +6726,15 @@ public class MainActivity extends Activity {
     }
 
     private String resolvedGroupWeek(Calendar date) {
-        return selectedGroupMonday == null || !showWholeWeek ? ScheduleDataHelper.weekKey(date, showWholeWeek)
+        return selectedGroupMonday == null ? automaticGroupWeek(date)
                 : ScheduleDataHelper.weekKey(selectedGroupMonday, false);
+    }
+
+    private String automaticGroupWeek(Calendar date) {
+        String currentWeek = ScheduleDataHelper.weekKey(date, false);
+        String cached = ScheduleDataHelper.scheduleCache(this, scheduleGroup, true, currentWeek).text;
+        return ScheduleDataHelper.shouldPreviewNextWeek(cached, date, selectedSubgroup)
+                ? ScheduleDataHelper.nextWeekKey(date) : currentWeek;
     }
 
     private void reloadScheduleWindow() {
@@ -6732,15 +6746,21 @@ public class MainActivity extends Activity {
 
     private void refreshSchedule() {
         Calendar date = Calendar.getInstance();
+        String displayWeek = resolvedGroupWeek(date);
+        String fetchWeek = selectedGroupMonday == null ? ScheduleDataHelper.weekKey(date, false) : displayWeek;
+        startGroupScheduleLoad(date, displayWeek, fetchWeek);
+    }
+
+    private void startGroupScheduleLoad(Calendar date, String displayWeek, String fetchWeek) {
         int request = ++groupRequest;
-        String week = resolvedGroupWeek(date);
-        if (!groupRequestedWeek.equals(week)) {
+        groupFetchWeek = fetchWeek;
+        if (!groupDisplayedWeek.equals(displayWeek)) {
             currentResult = null;
             listLayout.removeAllViews();
             scheduleScroll.scrollTo(0, 0);
-            groupRequestedWeek = week;
+            groupDisplayedWeek = displayWeek;
         }
-        boolean otherWeek = !groupRequestedWeek.equals(ScheduleDataHelper.weekKey(date, false));
+        boolean otherWeek = !fetchWeek.equals(ScheduleDataHelper.weekKey(date, false));
         groupLoading = true;
         groupExtractScheduled = false;
         groupDirectRequest = false;
@@ -6775,7 +6795,7 @@ public class MainActivity extends Activity {
         if (groupDirectRequest) return;
         groupDirectRequest = true;
         String group = scheduleGroup;
-        String week = groupRequestedWeek;
+        String week = groupFetchWeek;
         new Thread(() -> {
             try {
                 String text = ScheduleDataHelper.fetchScheduleText(group, week);
@@ -6809,6 +6829,10 @@ public class MainActivity extends Activity {
 
     private void failGroupRequest(int request, String message) {
         if (isDestroyed() || !groupLoading || request != groupRequest) return;
+        if (!groupFetchWeek.equals(groupDisplayedWeek)) {
+            startGroupScheduleLoad(Calendar.getInstance(), groupDisplayedWeek, groupDisplayedWeek);
+            return;
+        }
         groupLoading = false;
         showLoadFailure(message);
     }
@@ -6830,12 +6854,12 @@ public class MainActivity extends Activity {
             boolean emptyWeek = object.optBoolean("empty", false);
             if (isGroupPage(Uri.parse(object.optString("url"))) && (emptyWeek || object.optBoolean("ok", false))) {
                 String siteWeek = object.optString("week");
-                if (!siteWeek.isEmpty() && !groupRequestedWeek.equals(siteWeek)) {
+                if (!siteWeek.isEmpty() && !groupFetchWeek.equals(siteWeek)) {
                     fetchGroupWeek(request);
                     return;
                 }
-                String text = emptyWeek ? ScheduleDataHelper.weekDate(groupRequestedWeek, 0) + " Понедельник\nНет занятий" : loadedText;
-                if (ScheduleDataHelper.matchesWeek(text, groupRequestedWeek)) {
+                String text = emptyWeek ? ScheduleDataHelper.weekDate(groupFetchWeek, 0) + " Понедельник\nНет занятий" : loadedText;
+                if (ScheduleDataHelper.matchesWeek(text, groupFetchWeek)) {
                     acceptGroupSchedule(request, text);
                     return;
                 }
@@ -6854,14 +6878,31 @@ public class MainActivity extends Activity {
 
     private void acceptGroupSchedule(int request, String text) {
         if (isDestroyed() || !groupLoading || request != groupRequest) return;
-        String cached = ScheduleDataHelper.scheduleCache(this, scheduleGroup, showWholeWeek, groupRequestedWeek).text;
+        String fetchedWeek = groupFetchWeek;
+        String cached = ScheduleDataHelper.scheduleCache(this, scheduleGroup, true, fetchedWeek).text;
         ScheduleResult result = parseSchedule(todayString(), text);
         boolean unchanged = scheduleContentKey(cached).equals(scheduleContentKey(result.fullText));
-        groupLoading = false;
-        if (groupRequestedWeek.equals(ScheduleDataHelper.currentWeekKey())) {
+        Calendar date = Calendar.getInstance();
+        if (fetchedWeek.equals(ScheduleDataHelper.weekKey(date, false))) {
             saveCache(result.displayDate, result.fullText);
         } else {
-            ScheduleDataHelper.saveBrowsedWeek(this, scheduleGroup, groupRequestedWeek, result.fullText);
+            ScheduleDataHelper.saveBrowsedWeek(this, scheduleGroup, fetchedWeek, result.fullText);
+            if (fetchedWeek.equals(ScheduleDataHelper.nextWeekKey(date))) {
+                ScheduleWidgetProvider.updateAllWidgets(this);
+            }
+        }
+
+        String displayWeek = resolvedGroupWeek(date);
+        if (!displayWeek.equals(fetchedWeek)) {
+            startGroupScheduleLoad(date, displayWeek, displayWeek);
+            return;
+        }
+
+        groupLoading = false;
+        if (!displayWeek.equals(groupDisplayedWeek)) {
+            groupDisplayedWeek = displayWeek;
+            scheduleScroll.scrollTo(0, 0);
+            updateGroupWeekNavigation(date);
         }
         renderScheduleKeepingPosition(result);
         statusView.setText((unchanged ? "Проверено в " : "Обновлено в ") + timeString());
@@ -6998,7 +7039,7 @@ public class MainActivity extends Activity {
         setLoading(false);
         listLayout.removeAllViews();
 
-        if (showWholeWeek) {
+        if (showWholeWeek || groupDisplayedWeek.equals(ScheduleDataHelper.nextWeekKey(Calendar.getInstance()))) {
             showWholeWeekSchedule(result);
         } else {
             showTodaySchedule(result);
@@ -7019,7 +7060,7 @@ public class MainActivity extends Activity {
 
     private void refreshScheduleClock() {
         Calendar now = Calendar.getInstance();
-        if (!groupRequestedWeek.isEmpty() && !groupRequestedWeek.equals(resolvedGroupWeek(now))) {
+        if (!groupDisplayedWeek.isEmpty() && !groupDisplayedWeek.equals(resolvedGroupWeek(now))) {
             reloadScheduleWindow();
             return;
         }
@@ -7053,9 +7094,11 @@ public class MainActivity extends Activity {
 
     private void showGroupWeekHeading() {
         Calendar date = Calendar.getInstance();
-        boolean sundayPreview = date.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
-                && groupRequestedWeek.equals(ScheduleDataHelper.weekKey(date, true));
-        titleView.setText(showWholeWeek ? sundayPreview ? "Следующая неделя" : "Неделя" : "Расписание");
+        if (groupDisplayedWeek.equals(ScheduleDataHelper.nextWeekKey(date))) {
+            titleView.setText("Следующая неделя");
+        } else {
+            titleView.setText(showWholeWeek ? "Неделя" : "Расписание");
+        }
     }
 
     private void showWholeWeekSchedule(ScheduleResult result) {
@@ -7083,99 +7126,7 @@ public class MainActivity extends Activity {
     }
 
     private List<String> filterPairsForSubgroup(List<String> pairs) {
-        List<String> visible = new ArrayList<>();
-        if (SUBGROUP_ALL.equals(selectedSubgroup)) {
-            for (String pair : pairs) {
-                visible.addAll(splitPairForAllSubgroups(pair));
-            }
-            return visible;
-        }
-        for (String pair : pairs) {
-            String filtered = filterPairForSubgroup(pair, selectedSubgroup);
-            if (!filtered.isEmpty()) {
-                visible.add(filtered);
-            }
-        }
-        return visible;
-    }
-
-    private List<String> splitPairForAllSubgroups(String pair) {
-        List<String> result = new ArrayList<>();
-        String first = filterPairForSubgroup(pair, SUBGROUP_1);
-        String second = filterPairForSubgroup(pair, SUBGROUP_2);
-
-        if (first.isEmpty() && second.isEmpty()) {
-            if (!pair.trim().isEmpty()) result.add(pair.trim());
-            return result;
-        }
-
-        if (!first.isEmpty() && first.equals(second)) {
-            result.add(first);
-            return result;
-        }
-
-        if (!first.isEmpty()) result.add(first);
-        if (!second.isEmpty()) result.add(second);
-        return result;
-    }
-
-    private String filterPairForSubgroup(String pair, String subgroup) {
-        String[] parts = pair.split("\n");
-        if (parts.length <= 1) return pair.trim();
-
-        List<String> kept = new ArrayList<>();
-        kept.add(parts[0].trim());
-
-        boolean sawSubgroup = false;
-        boolean keptSelected = false;
-        boolean keepCurrentBlock = true;
-
-        for (int i = 1; i < parts.length; i++) {
-            String line = parts[i].trim();
-            if (line.isEmpty()) continue;
-
-            boolean startsLesson = isRawLessonLine(line);
-            String lineSubgroup = extractSubgroupFromLine(line);
-
-            if (startsLesson || lineSubgroup != null) {
-                if (lineSubgroup != null) {
-                    sawSubgroup = true;
-                    keepCurrentBlock = subgroup.equals(lineSubgroup);
-                    if (keepCurrentBlock) keptSelected = true;
-                } else {
-                    keepCurrentBlock = true;
-                }
-            }
-
-            if (keepCurrentBlock) {
-                kept.add(line);
-            }
-        }
-
-        if (sawSubgroup && !keptSelected) return "";
-        if (kept.size() <= 1) return "";
-
-        StringBuilder builder = new StringBuilder();
-        for (int i = 0; i < kept.size(); i++) {
-            if (i > 0) builder.append('\n');
-            builder.append(kept.get(i));
-        }
-        return builder.toString().trim();
-    }
-
-    private boolean isRawLessonLine(String line) {
-        String lower = line.trim().toLowerCase(ru);
-        return lower.startsWith("лек.") || lower.startsWith("пр.з.") || lower.startsWith("лаб.");
-    }
-
-    private String extractSubgroupFromLine(String line) {
-        Matcher direct = Pattern.compile("(?i)\\b([12])\\s*подгруппа\\b").matcher(line);
-        if (direct.find()) return direct.group(1);
-
-        Matcher shortForm = Pattern.compile("(?i)п/г\\s*([12])\\b").matcher(line);
-        if (shortForm.find()) return shortForm.group(1);
-
-        return null;
+        return ScheduleDataHelper.filterPairsForSubgroup(pairs, selectedSubgroup);
     }
 
     private String pairCountText(int pairCount) {
@@ -7189,7 +7140,7 @@ public class MainActivity extends Activity {
 
     private void loadCachedSchedule() {
         ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, scheduleGroup,
-                showWholeWeek, groupRequestedWeek);
+                true, groupDisplayedWeek);
         if (!saved.text.isEmpty()) {
             showSchedule(parseSchedule(saved.date, saved.text));
         }
@@ -7203,7 +7154,7 @@ public class MainActivity extends Activity {
     private void showLoadFailure(String message) {
         setLoading(false);
         ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, scheduleGroup,
-                showWholeWeek, groupRequestedWeek);
+                true, groupDisplayedWeek);
         if (!saved.text.isEmpty()) {
             showSchedule(parseSchedule(saved.date, saved.text));
             statusView.setText(saved.updated.isEmpty() ? "Сохранённое расписание" : "Сохранено " + saved.updated);
