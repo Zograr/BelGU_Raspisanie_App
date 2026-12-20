@@ -2,6 +2,7 @@ package ru.zograr.belguschedule;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.app.DownloadManager;
 import android.app.TimePickerDialog;
 import android.annotation.SuppressLint;
@@ -83,6 +84,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -785,6 +790,9 @@ public class MainActivity extends Activity {
     private static final int MAX_EXTRACT_ATTEMPTS = 4;
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService subjectLoader = Executors.newSingleThreadExecutor();
+    private SubjectCard openSubject;
+    private SubjectSchedule.WeekCourses weekCourses;
     private final Locale ru = new Locale("ru", "RU");
 
     private FrameLayout appFrame;
@@ -1028,6 +1036,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (openSubject != null) openSubject.dismiss();
+        subjectLoader.shutdownNow();
         closeTeacherSchedulePage();
         closeAuditoriumSchedulePage();
         if (hiddenWebView != null) {
@@ -1586,7 +1596,7 @@ public class MainActivity extends Activity {
         button.setMinHeight(dp(48));
         button.setBackground(pressSurface(primary ? green : cardSurface, primary ? green : border, foreground));
         button.setFocusable(true);
-        button.setOnClickListener(view -> action.run());
+        if (action != null) button.setOnClickListener(view -> action.run());
         addPressAnimation(button);
         return button;
     }
@@ -4474,6 +4484,7 @@ public class MainActivity extends Activity {
 
         TextView subject = new TextView(this);
         subject.setText(row.optString("subject", "Предмет"));
+        bindGradeSubject(subject, row);
         subject.setTextColor(textMain);
         subject.setTextSize(19);
         subject.setTypeface(Typeface.DEFAULT_BOLD);
@@ -6008,6 +6019,7 @@ public class MainActivity extends Activity {
 
         TextView subject = new TextView(this);
         subject.setText(row.optString("subject", "Предмет"));
+        bindGradeSubject(subject, row);
         subject.setTextColor(textMain);
         subject.setTextSize(18);
         subject.setTypeface(Typeface.DEFAULT_BOLD);
@@ -6132,7 +6144,7 @@ public class MainActivity extends Activity {
         dayTitle.setTypeface(Typeface.DEFAULT_BOLD);
         dayCard.addView(dayTitle);
 
-        addTeacherSchedulePairCard(dayCard, pair);
+        addTeacherSchedulePairCard(dayCard, pair, day.displayDate);
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -6245,7 +6257,7 @@ public class MainActivity extends Activity {
             addTeacherNoPairsRow(dayCard);
         } else {
             for (String pair : day.pairs) {
-                addTeacherWeekPairRow(dayCard, pair, day.isToday);
+                addTeacherWeekPairRow(dayCard, pair, day);
             }
         }
 
@@ -6283,9 +6295,9 @@ public class MainActivity extends Activity {
         parent.addView(row, rowParams);
     }
 
-    private void addTeacherWeekPairRow(LinearLayout parent, String pairText, boolean isToday) {
+    private void addTeacherWeekPairRow(LinearLayout parent, String pairText, DaySchedule day) {
         ParsedPair parsed = parsePairCard(pairText);
-        boolean currentPair = isToday && isCurrentPair(parsed);
+        boolean currentPair = day.isToday && isCurrentPair(parsed);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
@@ -6311,6 +6323,7 @@ public class MainActivity extends Activity {
         TextView lessonView = new TextView(this);
         String lesson = teacherSubject(parsed);
         lessonView.setText(lesson.isEmpty() ? "Пара" : lesson);
+        bindDirectorySubject(lessonView, parsed, day.displayDate);
         lessonView.setTextColor(textMain);
         lessonView.setTextSize(14);
         lessonView.setTypeface(Typeface.DEFAULT_BOLD);
@@ -6349,7 +6362,7 @@ public class MainActivity extends Activity {
         parent.addView(row, rowParams);
     }
 
-    private void addTeacherSchedulePairCard(LinearLayout parent, String pair) {
+    private void addTeacherSchedulePairCard(LinearLayout parent, String pair, String date) {
         ParsedPair parsed = parsePairCard(pair);
 
         LinearLayout card = new LinearLayout(this);
@@ -6384,6 +6397,7 @@ public class MainActivity extends Activity {
 
         TextView subjectView = new TextView(this);
         subjectView.setText(teacherSubject(parsed));
+        bindSubject(subjectView, extractLessonTitle(parsed), date, parsed.time, scheduleGroup);
         subjectView.setTextColor(textMain);
         subjectView.setTextSize(15);
         subjectView.setTypeface(Typeface.DEFAULT_BOLD);
@@ -6798,8 +6812,10 @@ public class MainActivity extends Activity {
         String week = groupFetchWeek;
         new Thread(() -> {
             try {
-                String text = ScheduleDataHelper.fetchScheduleText(group, week);
-                main.post(() -> acceptGroupSchedule(request, text));
+                SubjectSchedule.WeekCourses courses = new SubjectSchedule.WeekCourses(group, week);
+                String text = ScheduleDataHelper.fetchScheduleText(group, week,
+                        (date, time, lesson, room, id) -> courses.add(lesson, id));
+                main.post(() -> acceptGroupSchedule(request, text, courses));
             } catch (IOException e) {
                 main.post(() -> failGroupRequest(request, "Сайт БелГУ не вернул расписание за выбранную неделю."));
             }
@@ -6860,7 +6876,17 @@ public class MainActivity extends Activity {
                 }
                 String text = emptyWeek ? ScheduleDataHelper.weekDate(groupFetchWeek, 0) + " Понедельник\nНет занятий" : loadedText;
                 if (ScheduleDataHelper.matchesWeek(text, groupFetchWeek)) {
-                    acceptGroupSchedule(request, text);
+                    SubjectSchedule.WeekCourses courses = new SubjectSchedule.WeekCourses(scheduleGroup, groupFetchWeek);
+                    JSONArray links = object.optJSONArray("courses");
+                    for (int i = 0; links != null && i < links.length(); i++) {
+                        JSONArray item = links.optJSONArray(i);
+                        if (item == null) continue;
+                        String href = item.optString(1);
+                        if (href.startsWith(ScheduleDataHelper.COURSE_ADDRESS)) {
+                            courses.add(item.optString(0), href.substring(ScheduleDataHelper.COURSE_ADDRESS.length()));
+                        }
+                    }
+                    acceptGroupSchedule(request, text, courses);
                     return;
                 }
             }
@@ -6876,8 +6902,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void acceptGroupSchedule(int request, String text) {
+    private void acceptGroupSchedule(int request, String text, SubjectSchedule.WeekCourses courses) {
         if (isDestroyed() || !groupLoading || request != groupRequest) return;
+        weekCourses = courses;
         String fetchedWeek = groupFetchWeek;
         String cached = ScheduleDataHelper.scheduleCache(this, scheduleGroup, true, fetchedWeek).text;
         ScheduleResult result = parseSchedule(todayString(), text);
@@ -6919,6 +6946,8 @@ public class MainActivity extends Activity {
                 + "var week=document.getElementById('week');"
                 + "var values={url:location.href,text:text,week:week?week.getAttribute('name'):'',ok:/\\d{2}\\.\\d{2}\\.\\d{4}/.test(text)"
                 + "&&/\\d\\s*пара/i.test(text),empty:false};"
+                + "values.courses=table?Array.from(table.querySelectorAll('td#lesson a[href]'),"
+                + "function(a){return [a.textContent,a.href];}):[];"
                 + "var box=document.getElementById('schedule');"
                 + "values.empty=!!box&&!!table&&!values.ok&&Array.from(box.querySelectorAll('b,strong'))"
                 + ".some(function(el){return (el.textContent||'').trim().toLowerCase()==='нет занятий';});"
@@ -7059,6 +7088,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshScheduleClock() {
+        if (openSubject != null) openSubject.advanceClock();
         Calendar now = Calendar.getInstance();
         if (!groupDisplayedWeek.isEmpty() && !groupDisplayedWeek.equals(resolvedGroupWeek(now))) {
             reloadScheduleWindow();
@@ -7087,7 +7117,7 @@ public class MainActivity extends Activity {
             addMessageCard("Пар не найдено", "Для выбранной подгруппы на сегодня пары не найдены. Проверь режим «Неделя» или переключись на «Все».");
         } else {
             for (String pair : visiblePairs) {
-                addCompactPairCard(listLayout, pair);
+                addCompactPairCard(listLayout, pair, today.displayDate);
             }
         }
     }
@@ -7222,7 +7252,7 @@ private void addDayBlock(DaySchedule day, List<String> pairs) {
     header.addView(countView);
 
     for (String pair : pairs) {
-        addWeekPairRow(dayCard, pair, day.isToday);
+        addWeekPairRow(dayCard, pair, day);
     }
 
     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -7231,9 +7261,9 @@ private void addDayBlock(DaySchedule day, List<String> pairs) {
     listLayout.addView(dayCard, params);
 }
 
-private void addWeekPairRow(LinearLayout parent, String pairText, boolean isToday) {
+private void addWeekPairRow(LinearLayout parent, String pairText, DaySchedule day) {
     ParsedPair parsed = parsePairCard(pairText);
-    boolean currentPair = isToday && isCurrentPair(parsed);
+    boolean currentPair = day.isToday && isCurrentPair(parsed);
 
     LinearLayout row = new LinearLayout(this);
     row.setOrientation(LinearLayout.VERTICAL);
@@ -7260,6 +7290,7 @@ private void addWeekPairRow(LinearLayout parent, String pairText, boolean isToda
     TextView lessonView = new TextView(this);
     String lesson = extractLessonTitle(parsed);
     lessonView.setText(lesson.isEmpty() ? "Пара" : lesson);
+    bindSubject(lessonView, lesson, day.displayDate, parsed.time, scheduleGroup);
     lessonView.setTextColor(textMain);
     lessonView.setTextSize(14);
     lessonView.setTypeface(Typeface.DEFAULT_BOLD);
@@ -7331,7 +7362,7 @@ private String shortPlaceTitle(ParsedPair parsed) {
     return "";
 }
 
-private void addCompactPairCard(LinearLayout parent, String pairText) {
+private void addCompactPairCard(LinearLayout parent, String pairText, String date) {
     ParsedPair parsed = parsePairCard(pairText);
     boolean currentPair = isCurrentPair(parsed);
 
@@ -7372,6 +7403,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText) {
     if (!lessonLine.isEmpty()) {
         TextView lessonView = new TextView(this);
         lessonView.setText(lessonLine);
+        bindSubject(lessonView, lessonLine, date, parsed.time, scheduleGroup);
         lessonView.setTextColor(textMain);
         lessonView.setTextSize(15);
         lessonView.setTypeface(Typeface.DEFAULT_BOLD);
@@ -7389,6 +7421,345 @@ private void addCompactPairCard(LinearLayout parent, String pairText) {
     itemParams.setMargins(0, 0, 0, dp(6));
     parent.addView(item, itemParams);
 }
+
+    private void bindGradeSubject(TextView view, JSONObject row) {
+        String date = row.optString("date", "").replace('/', '.');
+        if (!date.matches("\\d{1,2}\\.\\d{1,2}\\.\\d{4}")) return;
+        SimpleDateFormat format = new SimpleDateFormat("dd.MM.yyyy", ru);
+        format.setLenient(false);
+        try {
+            bindSubject(view, row.optString("subject", ""), format.format(format.parse(date)), "", scheduleGroup);
+        } catch (java.text.ParseException ignored) {
+            // A journal row without a valid lesson date cannot identify a semester.
+        }
+    }
+
+    private void bindDirectorySubject(TextView view, ParsedPair pair, String date) {
+        Matcher groups = LESSON_GROUP.matcher(pairAllText(pair));
+        if (!groups.find()) return;
+        String group = groups.group(1);
+        while (groups.find()) {
+            if (scheduleGroup.equals(groups.group(1))) group = scheduleGroup;
+        }
+        String label = teacherSubject(pair).replaceFirst("(?iu)\\s+группа\\s*№?\\s*\\d+.*$", "");
+        bindSubject(view, label, date, pair.time, group);
+    }
+
+    private void bindSubject(TextView view, String label, String date, String time, String group) {
+        String subject = SubjectSchedule.title(label);
+        if (subject.isEmpty() || subject.equals("Предмет не указан") || !date.matches("\\d{2}\\.\\d{2}\\.\\d{4}")) return;
+        String rowSubgroup = ScheduleDataHelper.extractSubgroupFromLine(label);
+        String subgroup = rowSubgroup != null ? rowSubgroup
+                : scheduleGroup.equals(group) ? selectedSubgroup : SUBGROUP_ALL;
+        view.setText(getString(R.string.subject_link, view.getText()));
+        view.setContentDescription(label + ". Оставшиеся пары и курс в Пегасе");
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        view.setMinHeight(dp(40));
+        view.setFocusable(true);
+        view.setOnClickListener(v -> {
+            if (openSubject != null) openSubject.dismiss();
+            openSubject = new SubjectCard(subject, group, subgroup, date, time);
+            openSubject.show();
+        });
+        addPressAnimation(view);
+    }
+
+    private final class SubjectCard {
+        private final String subject, group, subgroup, date, time, weekCourseId;
+        private final LinearLayout content = column();
+        private final AlertDialog dialog = createContentDialog(content);
+        private final LinearLayout details = column();
+        private final TextView period = text("", 14, greenDark, true);
+        private final TextView status = text("", 13, textMuted, false);
+        private final TextView refresh = dialogAction("Обновить", false, () -> load(true));
+        private AlertDialog editor;
+        private DatePickerDialog picker;
+        private SemesterRepository repository;
+        private SemesterRepository.Entry entry;
+        private SubjectSchedule.Summary summary;
+        private Future<?> request;
+        private int generation;
+        private boolean expanded;
+
+        SubjectCard(String subject, String group, String subgroup, String date, String time) {
+            this.subject = subject;
+            this.group = group;
+            this.subgroup = subgroup;
+            this.date = date;
+            this.time = time;
+            weekCourseId = weekCourses == null ? "" : weekCourses.lookup(group, date, subject);
+        }
+
+        private LinearLayout column() {
+            LinearLayout box = new LinearLayout(MainActivity.this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            return box;
+        }
+
+        private TextView text(String value, int size, int color, boolean bold) {
+            TextView label = new TextView(MainActivity.this);
+            label.setText(value);
+            label.setTextColor(color);
+            label.setTextSize(size);
+            if (bold) label.setTypeface(Typeface.DEFAULT_BOLD);
+            return label;
+        }
+
+        private LinearLayout.LayoutParams spaced(int top) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            params.topMargin = dp(top);
+            return params;
+        }
+
+        void show() {
+            content.setPadding(dp(18), dp(12), dp(18), dp(16));
+            LinearLayout header = new LinearLayout(MainActivity.this);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            String section = SUBGROUP_ALL.equals(subgroup) ? "Все подгруппы" : subgroup + " подгруппа";
+            header.addView(text("Группа " + group + "  ·  " + section, 13, textMuted, false),
+                    new LinearLayout.LayoutParams(0, -2, 1));
+            TextView close = dialogAction("×", false, this::dismiss);
+            close.setContentDescription("Закрыть карточку предмета");
+            close.setTextSize(22);
+            close.setPadding(0, 0, 0, 0);
+            header.addView(close, new LinearLayout.LayoutParams(dp(46), dp(46)));
+            content.addView(header);
+            content.addView(text(subject, 21, textMain, true), spaced(3));
+            period.setGravity(Gravity.CENTER_VERTICAL);
+            period.setMinHeight(dp(46));
+            period.setFocusable(true);
+            period.setOnClickListener(v -> editDates());
+            addPressAnimation(period);
+            content.addView(period, spaced(0));
+            content.addView(details, spaced(0));
+            LinearLayout footer = new LinearLayout(MainActivity.this);
+            footer.setGravity(Gravity.CENTER_VERTICAL);
+            footer.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+            footer.addView(refresh, wrapParams());
+            content.addView(footer, spaced(12));
+            dialog.setOnDismissListener(ignored -> {
+                if (openSubject == this) openSubject = null;
+                cancel();
+            });
+            dialog.show();
+            load(false);
+        }
+
+        void dismiss() {
+            if (picker != null) picker.dismiss();
+            if (editor != null) editor.dismiss();
+            dialog.dismiss();
+            cancel();
+        }
+
+        private void cancel() {
+            generation++;
+            if (request != null) request.cancel(true);
+        }
+
+        private void load(boolean force) {
+            cancel();
+            int current = generation;
+            refresh.setEnabled(false);
+            refresh.setAlpha(0.55f);
+            status.setText("Загружаю расписание…");
+            if (!force) {
+                entry = null;
+                summary = null;
+                expanded = false;
+                period.setText("");
+                period.setEnabled(false);
+                details.removeAllViews();
+                ProgressBar loading = new ProgressBar(MainActivity.this, null,
+                        android.R.attr.progressBarStyleHorizontal);
+                loading.setIndeterminate(true);
+                loading.setIndeterminateTintList(ColorStateList.valueOf(green));
+                details.addView(loading, spaced(4));
+                if (!weekCourseId.isEmpty()) addCourseButton(weekCourseId);
+            }
+            request = subjectLoader.submit(() -> {
+                SemesterRepository data = new SemesterRepository(getApplicationContext(), group, date);
+                SemesterRepository.Entry saved = data.cached();
+                boolean fetch = force || saved == null || !saved.fresh();
+                main.post(() -> {
+                    if (current != generation || !dialog.isShowing()) return;
+                    repository = data;
+                    showDates();
+                    if (saved != null) setEntry(saved);
+                    if (!fetch) finished(false);
+                });
+                if (!fetch || Thread.currentThread().isInterrupted()) return;
+                try {
+                    SemesterRepository.Entry updated = data.fetch();
+                    main.post(() -> {
+                        if (current != generation || !dialog.isShowing()) return;
+                        setEntry(updated);
+                        finished(false);
+                    });
+                } catch (IOException | RuntimeException error) {
+                    main.post(() -> {
+                        if (current != generation || !dialog.isShowing()) return;
+                        if (entry == null) render();
+                        finished(true);
+                    });
+                }
+            });
+        }
+
+        private void showDates() {
+            SemesterDates term = repository.dates;
+            String range = SemesterDates.display(term.start) + " – " + SemesterDates.display(term.end);
+            period.setText(getString(R.string.subject_link, term.estimated ? "Примерные даты · " + range : range));
+            period.setContentDescription("Изменить даты семестра. " + period.getText());
+            period.setEnabled(true);
+        }
+
+        private void setEntry(SemesterRepository.Entry value) {
+            entry = value;
+            summary = calculate();
+            render();
+        }
+
+        private SubjectSchedule.Summary calculate() {
+            Calendar now = Calendar.getInstance(TimeZone.getTimeZone("Europe/Moscow"));
+            return entry.schedule.forSubject(subject, subgroup, date, time, now);
+        }
+
+        void advanceClock() {
+            if (entry == null || !dialog.isShowing()) return;
+            SubjectSchedule.Summary next = calculate();
+            if (summary.upcoming.size() != next.upcoming.size()) {
+                summary = next;
+                render();
+            }
+        }
+
+        private void finished(boolean failed) {
+            refresh.setEnabled(true);
+            refresh.setAlpha(1f);
+            refresh.setText(failed ? "Повторить" : "Обновить");
+            if (entry == null) {
+                status.setText("Проверь подключение");
+                return;
+            }
+            String stamp = new SimpleDateFormat("dd.MM 'в' HH:mm", ru).format(new java.util.Date(entry.saved));
+            status.setText(getString(failed ? R.string.subject_cached : R.string.subject_updated, stamp));
+        }
+
+        private void addCourseButton(String id) {
+            String url = id.isEmpty() ? "https://pegas.bsuedu.ru/course/search.php?search=" + Uri.encode(SubjectSchedule.searchTitle(subject))
+                    : ScheduleDataHelper.COURSE_ADDRESS + id;
+            details.addView(dialogAction(id.isEmpty() ? "Найти в Пегасе  ↗" : "Открыть курс в Пегасе  ↗", true,
+                    () -> openUrl(url)), spaced(10));
+        }
+
+        private void render() {
+            details.removeAllViews();
+            LinearLayout stats = column();
+            stats.setBackground(locationBackground(greenSoft, border));
+            stats.setPadding(dp(14), dp(12), dp(14), dp(12));
+            details.addView(stats, spaced(0));
+            if (summary == null) {
+                stats.addView(text("Не удалось загрузить расписание за семестр", 16, textMain, true));
+            } else if (!summary.found) {
+                stats.addView(text("За этот период предмет не найден", 16, textMain, true));
+                stats.addView(text("Проверь даты семестра или обнови расписание.", 14, textMuted, false), spaced(4));
+            } else if (summary.total == 0) {
+                stats.addView(text("Обычных пар в расписании нет", 16, textMain, true));
+            } else {
+                stats.addView(text("Осталось до конца семестра", 14, textMuted, false));
+                stats.addView(text(pairCountText(summary.remaining) + " из " + summary.total, 25, greenDark, true), spaced(2));
+            }
+            addCourseButton(summary == null || summary.courseId.isEmpty() ? weekCourseId : summary.courseId);
+            if (summary == null || !summary.found) return;
+            if (summary.upcoming.isEmpty()) {
+                details.addView(text("В этом семестре новых занятий по расписанию нет.", 14, textMuted, false), spaced(12));
+                return;
+            }
+            addLessons(true, "Ближайшие пары");
+            addLessons(false, "Консультации и аттестация");
+        }
+
+        private void addLessons(boolean regular, String heading) {
+            int count = 0;
+            for (SubjectSchedule.Lesson lesson : summary.upcoming) {
+                if (lesson.regular != regular) continue;
+                if (count++ == 0) details.addView(text(heading, 16, textMain, true), spaced(15));
+                if (regular && count > 3 && !expanded) continue;
+                String day = new SimpleDateFormat("EEE, d MMM", ru).format(SemesterDates.calendar(lesson.day).getTime());
+                String time = lesson.time.replace(" - ", "–");
+                LinearLayout row = column();
+                row.setPadding(dp(11), dp(8), dp(11), dp(8));
+                row.setBackground(cardBackground(cardSurface));
+                row.addView(text(day + "  ·  " + time, 14, textMain, true));
+                String place = shortRoom(lesson.place);
+                row.addView(text(lesson.kind + (place.isEmpty() ? "" : "  ·  " + place), 13, textMuted, false));
+                details.addView(row, spaced(6));
+            }
+            if (regular && count > 3) {
+                details.addView(dialogAction(expanded ? "Свернуть" : "Все оставшиеся пары (" + count + ")", false, () -> {
+                    expanded = !expanded;
+                    render();
+                }), spaced(8));
+            }
+        }
+
+        private String shortRoom(String place) {
+            if (isHorkinaPlace(place)) return "Хоркина";
+            if (place.contains("он-лайн") || place.contains("онлайн")) return "Онлайн";
+            String[] parts = roomBuildingFromPlace(place);
+            if (parts[1].isEmpty()) return parts[0];
+            String building = "корп. " + formatBuildingValue(parts[1]);
+            return parts[0].isEmpty() ? building : "ауд. " + parts[0] + ", " + building;
+        }
+
+        private void editDates() {
+            SemesterRepository data = repository;
+            SemesterDates dates = data.dates;
+            int[] ends = {dates.winterEnd, dates.summerEnd};
+            LinearLayout box = dialogContent("Даты семестров", "№");
+            editor = createContentDialog(box);
+            String source = data.custom ? "Даты заданы вручную." : dates.estimated
+                    ? "Точных дат для этой группы нет. Укажи их по своему графику."
+                    : "Даты взяты из учебного графика БелГУ.";
+            box.addView(text("Группа " + group + "  ·  " + dates.year + "/" + (dates.year + 1)
+                    + "\n" + source, 14, textMuted, false));
+            for (int i = 0; i < 2; i++) {
+                int index = i;
+                String label = i == 0 ? "Конец осеннего" : "Конец весеннего";
+                TextView change = dialogAction(getString(R.string.subject_end_date, label, SemesterDates.display(ends[i])), false, null);
+                change.setOnClickListener(v -> {
+                    Calendar initial = SemesterDates.calendar(ends[index]);
+                    picker = new DatePickerDialog(MainActivity.this, dialogTheme(), (view, year, month, day) -> {
+                        ends[index] = year * 10000 + (month + 1) * 100 + day;
+                        change.setText(getString(R.string.subject_end_date, label, SemesterDates.display(ends[index])));
+                    }, initial.get(Calendar.YEAR), initial.get(Calendar.MONTH), initial.get(Calendar.DAY_OF_MONTH));
+                    int next = (dates.year + 1) * 10000;
+                    int min = index == 0 ? dates.year * 10000 + 901 : next + 401;
+                    int max = index == 0 ? next + 331 : next + 831;
+                    picker.getDatePicker().setMinDate(SemesterDates.calendar(min).getTimeInMillis());
+                    picker.getDatePicker().setMaxDate(SemesterDates.calendar(max).getTimeInMillis());
+                    styleDialogWindow(picker.getWindow());
+                    picker.show();
+                    tintAlertButtons(picker);
+                });
+                box.addView(change, spaced(10));
+            }
+            box.addView(dialogAction("Сохранить", true, () -> {
+                data.setDates(ends[0], ends[1]);
+                editor.dismiss();
+                load(false);
+            }), spaced(16));
+            if (data.custom) {
+                box.addView(dialogAction("Вернуть исходные даты", false, () -> {
+                    data.resetDates();
+                    editor.dismiss();
+                    load(false);
+                }), spaced(8));
+            }
+            editor.show();
+        }
+    }
 
     private void addGroupLessonLinks(LinearLayout card, ParsedPair parsed, boolean compactWeek) {
         LinearLayout teachers = new LinearLayout(this);
@@ -9138,7 +9509,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
         if (day.pairs != null) {
             for (String pair : day.pairs) {
-                addAuditoriumSchedulePairCard(dayCard, pair);
+                addAuditoriumSchedulePairCard(dayCard, pair, day.displayDate);
             }
         }
 
@@ -9148,7 +9519,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         content.addView(dayCard, params);
     }
 
-    private void addAuditoriumSchedulePairCard(LinearLayout parent, String pair) {
+    private void addAuditoriumSchedulePairCard(LinearLayout parent, String pair, String date) {
         ParsedPair parsed = parsePairCard(pair);
 
         LinearLayout card = new LinearLayout(this);
@@ -9183,6 +9554,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
         TextView subjectView = new TextView(this);
         subjectView.setText(teacherSubject(parsed));
+        bindDirectorySubject(subjectView, parsed, date);
         subjectView.setTextColor(textMain);
         subjectView.setTextSize(15);
         subjectView.setTypeface(Typeface.DEFAULT_BOLD);

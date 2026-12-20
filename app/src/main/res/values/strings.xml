@@ -7,4 +7,8 @@
     <string name="widget_compact_name">Расписание: компактный</string>
     <string name="widget_today_name">Расписание: сегодня</string>
     <string name="widget_time_name">Расписание: время пары</string>
+    <string name="subject_link">%1$s\u00A0›</string>
+    <string name="subject_end_date">%1$s · %2$s</string>
+    <string name="subject_cached">Не удалось обновить\nСохранено %1$s</string>
+    <string name="subject_updated">Обновлено\n%1$s</string>
 </resources>

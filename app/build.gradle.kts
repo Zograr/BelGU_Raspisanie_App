@@ -10,7 +10,11 @@ android {
         applicationId = "ru.zograr.belguschedule"
         minSdk = 23
         targetSdk = 35
-        versionCode = 117
-        versionName = "1.21.9"
+        versionCode = 118
+        versionName = "1.21.10"
     }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }

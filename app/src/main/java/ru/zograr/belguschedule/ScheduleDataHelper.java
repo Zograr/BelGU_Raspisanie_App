@@ -51,6 +51,11 @@ class ScheduleDataHelper {
     private static final Pattern TABLE_ROW = Pattern.compile("(?is)<tr\\b[^>]*>(.*?)</tr>");
     private static final Pattern TABLE_CELL = Pattern.compile("(?is)<td\\b([^>]*)>(.*?)</td>");
     private static final Pattern CELL_ID = Pattern.compile("(?i)\\bid\\s*=\\s*['\"](\\w+)['\"]");
+    static final String COURSE_ADDRESS = "https://pegas.bsuedu.ru/course/view.php?id=";
+    private static final Pattern COURSE_LINK = Pattern.compile(
+            "(?is)<a\\b[^>]*?\\s+href\\s*=\\s*['\"]" + Pattern.quote(COURSE_ADDRESS) + "(\\d{1,10})['\"]");
+    private static final Pattern INLINE_TAGS = Pattern.compile("(?i)</?(?:td|nobr|small|span|b|a|img)\\b[^<>]*>");
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Pattern DAY_HEADER = Pattern.compile(
             "(?iu)^(\\d{2}\\.\\d{2}\\.\\d{4}\\s+(?:Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье))(?:\\s*\\(сегодня\\))?");
     private static final Pattern PAIR_HEADING = Pattern.compile("(?iu)^\\d{1,2}\\s*пара$");
@@ -136,15 +141,23 @@ class ScheduleDataHelper {
     }
 
     static String fetchScheduleText(String group, String week) throws IOException {
-        if (group == null || !group.matches("\\d{1,15}") || !week.matches("\\d{16}")) {
-            throw new IOException("Неверно указаны группа или неделя");
-        }
-        String html = requestHtml(POST_SCHEDULE_URL, "group=" + group + "&week=" + week);
-        String text = parseScheduleResponse(html, group, week);
+        return fetchScheduleText(group, week, null);
+    }
+
+    static String fetchScheduleText(String group, String week, LessonReader reader) throws IOException {
+        String html = fetchScheduleHtml(group, week);
+        String text = parseScheduleResponse(html, group, week, reader);
         if (!matchesWeek(text, week)) {
             throw new IOException("Сайт БелГУ вернул расписание за другую неделю");
         }
         return text;
+    }
+
+    static String fetchScheduleHtml(String group, String range) throws IOException {
+        if (group == null || !group.matches("\\d{1,15}") || !range.matches("\\d{16}")) {
+            throw new IOException("Неверно указаны группа или период");
+        }
+        return requestHtml(POST_SCHEDULE_URL, "group=" + group + "&week=" + range);
     }
 
     static Calendar calendarMonday(Calendar day, boolean upcomingSunday) {
@@ -217,7 +230,7 @@ class ScheduleDataHelper {
         return hasKnownSchedule;
     }
 
-    private static String sortableDate(String date) {
+    static String sortableDate(String date) {
         return date.substring(6, 10) + date.substring(3, 5) + date.substring(0, 2);
     }
 
@@ -302,6 +315,7 @@ class ScheduleDataHelper {
                 char[] buffer = new char[4096];
                 int size;
                 while ((size = reader.read(buffer)) != -1) {
+                    if (Thread.currentThread().isInterrupted()) throw new IOException("Загрузка отменена");
                     if (html.length() + size > MAX_RESPONSE_CHARS) {
                         throw new IOException("Ответ сайта слишком большой");
                     }
@@ -314,7 +328,15 @@ class ScheduleDataHelper {
         }
     }
 
+    interface LessonReader {
+        void read(String date, String time, String lesson, String place, String courseId) throws IOException;
+    }
+
     private static String parseScheduleResponse(String html, String group, String week) throws IOException {
+        return parseScheduleResponse(html, group, week, null);
+    }
+
+    static String parseScheduleResponse(String html, String group, String week, LessonReader reader) throws IOException {
         html = html.replaceAll("(?s)<!--.*?-->", "");
         Matcher heading = GROUP_HEADER.matcher(html);
         Matcher table = SCHEDULE_TABLE.matcher(html);
@@ -325,24 +347,29 @@ class ScheduleDataHelper {
         StringBuilder result = new StringBuilder();
         Matcher rows = TABLE_ROW.matcher(table.group(1));
         int pairCount = 0;
-        boolean foundDay = false;
-        boolean hasSlot = false;
+        String currentDay = "";
+        String currentTime = "";
         while (rows.find()) {
-            Matcher date = DAY_HEADER.matcher(htmlText(rows.group(1)));
-            if (date.find()) {
-                appendLine(result, date.group());
-                foundDay = true;
-                hasSlot = false;
-                continue;
+            if (Thread.currentThread().isInterrupted()) throw new IOException("Загрузка отменена");
+            String row = rows.group(1);
+            if (!row.contains("lesson") || row.contains("colspan")) {
+                Matcher date = DAY_HEADER.matcher(htmlText(row));
+                if (date.find()) {
+                    appendLine(result, date.group());
+                    currentDay = date.group(1).substring(0, 10);
+                    currentTime = "";
+                    continue;
+                }
             }
-            if (!foundDay) continue;
+            if (currentDay.isEmpty()) continue;
 
-            Matcher cells = TABLE_CELL.matcher(rows.group(1));
+            Matcher cells = TABLE_CELL.matcher(row);
             String number = "";
             String time = "";
             String lesson = "";
             String teacher = "";
             String place = "";
+            String courseId = "";
 
             while (cells.find()) {
                 Matcher id = CELL_ID.matcher(cells.group(1));
@@ -352,7 +379,13 @@ class ScheduleDataHelper {
                 switch (id.group(1).toLowerCase(Locale.ROOT)) {
                     case "num": number = content; break;
                     case "time": time = content.replace('–', '-').replace('—', '-'); break;
-                    case "lesson": lesson = lesson.isEmpty() ? content : lesson + " " + content; break;
+                    case "lesson":
+                        lesson = lesson.isEmpty() ? content : lesson + " " + content;
+                        if (reader != null) {
+                            Matcher link = COURSE_LINK.matcher(cells.group(2));
+                            if (link.find()) courseId = link.group(1);
+                        }
+                        break;
                     case "teacher": teacher = presentRoom(content.replaceFirst("(?iu)^преп\\.\\s*", "")); break;
                     case "aud": place = presentRoom(content.replaceFirst("(?iu)^ауд\\.\\s*", "")); break;
                     default: break;
@@ -360,13 +393,19 @@ class ScheduleDataHelper {
             }
 
             if (!number.isEmpty() || !time.isEmpty()) {
-                hasSlot = PAIR_HEADING.matcher(number).matches() && PAIR_TIME.matcher(time).matches();
-                if (!hasSlot) throw new IOException("В таблице отсутствует номер или время пары");
+                if (!PAIR_HEADING.matcher(number).matches() || !PAIR_TIME.matcher(time).matches()) {
+                    throw new IOException("В таблице отсутствует номер или время пары");
+                }
+                currentTime = time;
                 appendLine(result, number + " " + time);
                 pairCount++;
             }
 
-            if (!hasSlot) continue;
+            if (currentTime.isEmpty()) continue;
+            if (reader != null && !lesson.isEmpty()) {
+                // Subgroup rows share the preceding date and time through HTML rowspan.
+                reader.read(currentDay, currentTime, lesson, place, courseId);
+            }
             appendLine(result, lesson);
             if (!teacher.isEmpty()) appendLine(result, "Преп.: " + teacher);
             if (!place.isEmpty()) appendLine(result, "Ауд.: " + place);
@@ -381,11 +420,16 @@ class ScheduleDataHelper {
     }
 
     private static String htmlText(String html) {
+        // A semester contains thousands of plain inline cells. Avoid constructing
+        // an Android styled document per cell unless it needs HTML decoding.
+        String plain = INLINE_TAGS.matcher(html).replaceAll("");
+        if (plain.indexOf('<') < 0 && plain.indexOf('>') < 0 && plain.indexOf('&') < 0) {
+            return WHITESPACE.matcher(removeInlineImagePlaceholders(plain).replace('\u00A0', ' ')).replaceAll(" ").trim();
+        }
         String prepared = html.replaceAll("(?i)<br\\s*/?>", " ");
         CharSequence value = android.os.Build.VERSION.SDK_INT >= 24
                 ? Html.fromHtml(prepared, Html.FROM_HTML_MODE_LEGACY) : Html.fromHtml(prepared);
-        return removeInlineImagePlaceholders(value.toString())
-                .replace('\u00A0', ' ').replaceAll("\\s+", " ").trim();
+        return WHITESPACE.matcher(removeInlineImagePlaceholders(value.toString()).replace('\u00A0', ' ')).replaceAll(" ").trim();
     }
 
     private static String removeInlineImagePlaceholders(String text) {
