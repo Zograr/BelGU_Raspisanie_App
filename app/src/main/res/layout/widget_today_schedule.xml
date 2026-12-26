@@ -17,6 +17,7 @@
         android:orientation="horizontal">
 
         <TextView
+            style="@style/WidgetLine"
             android:id="@+id/widget_today_title"
             android:layout_width="0dp"
             android:layout_height="match_parent"
@@ -28,6 +29,7 @@
             android:textStyle="bold" />
 
         <TextView
+            style="@style/WidgetLine"
             android:id="@+id/widget_today_date"
             android:layout_width="wrap_content"
             android:layout_height="28dp"
@@ -41,12 +43,14 @@
             android:textStyle="bold" />
 
         <TextView
+            style="@style/WidgetLine"
             android:id="@+id/widget_refresh"
             android:layout_width="32dp"
             android:layout_height="28dp"
             android:layout_marginLeft="6dp"
             android:background="@drawable/widget_badge"
             android:gravity="center"
+            android:contentDescription="Обновить расписание"
             android:text="↻"
             android:textColor="#FFFFFF"
             android:textSize="15sp"
@@ -62,11 +66,12 @@
         android:orientation="vertical" />
 
     <TextView
+        style="@style/WidgetLine"
         android:id="@+id/widget_updated"
         android:layout_width="match_parent"
         android:layout_height="16dp"
-        android:ellipsize="end"
-        android:maxLines="1"
+
+
         android:gravity="end|center_vertical"
         android:layout_marginTop="5dp"
         android:text="обновлено"

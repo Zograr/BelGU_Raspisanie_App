@@ -796,6 +796,8 @@ public class MainActivity extends Activity {
     private final Locale ru = new Locale("ru", "RU");
 
     private FrameLayout appFrame;
+    private ScheduleLayout layout;
+    private View statusBar;
     private LinearLayout rootLayout;
     private LinearLayout headerLayout;
     private LinearLayout listLayout;
@@ -805,6 +807,7 @@ public class MainActivity extends Activity {
     private LinearLayout themePanelContent;
     private LinearLayout teachersPanel;
     private LinearLayout teachersPanelContent;
+    private ScrollView teacherScroll;
     private LinearLayout gradesPanel;
     private LinearLayout gradesPanelContent;
     private LinearLayout auditoriumPanel;
@@ -854,6 +857,7 @@ public class MainActivity extends Activity {
     private TextView todayModeTab;
     private TextView weekModeTab;
     private TextView gradesTab;
+    private TextView pegasTab;
     private TextView previousGroupWeek;
     private TextView nextGroupWeek;
     private final Runnable scheduleClock = new Runnable() {
@@ -1065,11 +1069,30 @@ public class MainActivity extends Activity {
 
     private void buildUi() {
         applyPalette();
-        getWindow().setStatusBarColor(headerStart);
-        getWindow().setNavigationBarColor(background);
-
+        android.content.res.Configuration config = getResources().getConfiguration();
+        layout = new ScheduleLayout(config.screenWidthDp, config.screenHeightDp, config.fontScale);
+        LinearLayout windowContent = new LinearLayout(this);
+        windowContent.setOrientation(LinearLayout.VERTICAL);
+        // Keep the status bar outside the scrollable header, including in landscape.
+        statusBar = new View(this);
+        windowContent.addView(statusBar, new LinearLayout.LayoutParams(-1, 0));
         appFrame = new FrameLayout(this);
-        setContentView(appFrame);
+        appFrame.setBackgroundColor(background);
+        windowContent.addView(appFrame, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            windowContent.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets edges = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                        | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+                appFrame.setPadding(edges.left, 0, edges.right, edges.bottom);
+                if (statusBar.getLayoutParams().height != edges.top) {
+                    statusBar.setLayoutParams(new LinearLayout.LayoutParams(-1, edges.top));
+                }
+                return android.view.WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(windowContent);
+        updateSystemBars(true);
 
         LinearLayout root = new LinearLayout(this);
         rootLayout = root;
@@ -1081,7 +1104,7 @@ public class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         headerLayout = header;
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(8));
+        header.setPadding(dp(12), dp(4), dp(12), dp(4));
         header.setBackground(headerBackground());
         root.addView(header, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -1097,7 +1120,7 @@ public class MainActivity extends Activity {
 
         subgroupPill = scheduleFilter(this::showSubgroupDialog);
         subgroupPill.setGravity(Gravity.CENTER);
-        subgroupPill.setMaxWidth(dp(Math.min(140, getResources().getConfiguration().screenWidthDp / 3)));
+        subgroupPill.setMaxWidth(dp(Math.min(160, config.screenWidthDp * 2 / 5)));
         LinearLayout.LayoutParams subgroupParams = new LinearLayout.LayoutParams(-2, -2);
         subgroupParams.setMarginStart(dp(8));
         headerTop.addView(subgroupPill, subgroupParams);
@@ -1105,67 +1128,70 @@ public class MainActivity extends Activity {
         settingsButton = new TextView(this);
         settingsButton.setGravity(Gravity.CENTER);
         settingsButton.setText("⚙");
-        settingsButton.setTextSize(22);
+        settingsButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 22);
         settingsButton.setTypeface(Typeface.DEFAULT_BOLD);
         settingsButton.setTextColor(Color.WHITE);
         settingsButton.setContentDescription("Настройки");
         styleHeaderControl(settingsButton);
         settingsButton.setOnClickListener(v -> showSettingsPanel());
         addPressAnimation(settingsButton);
-        LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(dp(42), dp(42));
+        LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(dp(44), dp(44));
         settingsParams.setMarginStart(dp(8));
         headerTop.addView(settingsButton, settingsParams);
 
-        android.content.res.Configuration configuration = getResources().getConfiguration();
-        boolean stackHeader = configuration.screenWidthDp / configuration.fontScale < 368;
         LinearLayout heading = new LinearLayout(this);
-        heading.setOrientation(stackHeader ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        heading.setOrientation(LinearLayout.HORIZONTAL);
         heading.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(-1, -2);
-        headingParams.topMargin = dp(4);
         header.addView(heading, headingParams);
 
         titleView = new TextView(this);
         titleView.setText("Расписание");
         titleView.setTextColor(Color.WHITE);
-        titleView.setTextSize(23);
+        titleView.setTextSize(19);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        heading.addView(titleView, stackHeader ? new LinearLayout.LayoutParams(-1, -2)
-                : new LinearLayout.LayoutParams(0, -2, 1));
+        if (layout.hideRepeatedTitle) titleView.setVisibility(View.GONE);
+        heading.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
 
         LinearLayout headingActions = new LinearLayout(this);
         headingActions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(layout.hideRepeatedTitle ? -1 : -2, -2);
         actionsParams.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         heading.addView(headingActions, actionsParams);
         TextView directory = addHeaderAction(headingActions, "Справочники", "Справочники", -2, this::showDirectoryDialog);
-        directory.setTextSize(13);
-        directory.setPadding(dp(6), dp(3), dp(6), dp(3));
+        fitControlLabel(directory);
+        directory.setPadding(dp(4), dp(4), dp(4), dp(4));
         LinearLayout.LayoutParams directoryParams = (LinearLayout.LayoutParams) directory.getLayoutParams();
         directoryParams.weight = 1;
 
         TextView site = addHeaderAction(headingActions, "Сайт", "Открыть расписание группы на сайте БелГУ", -2,
                 this::openGroupScheduleSite);
-        site.setTextSize(13);
+        fitControlLabel(site);
         site.setPadding(dp(8), dp(3), dp(8), dp(3));
         site.setMinWidth(dp(48));
 
         refreshButton = addHeaderAction(headingActions, "↻", "Обновить расписание", dp(44), this::refreshSchedule);
-        refreshButton.setTextSize(23);
+        refreshButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 22);
 
         LinearLayout scheduleTabs = new LinearLayout(this);
         scheduleTabs.setGravity(Gravity.CENTER_VERTICAL);
-        scheduleTabs.setPadding(dp(12), dp(10), dp(12), 0);
+        scheduleTabs.setPadding(dp(12), dp(8), dp(12), 0);
         root.addView(scheduleTabs, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         todayModeTab = addScheduleTab(scheduleTabs, "Сегодня", 0, () -> setScheduleMode(false));
-        weekModeTab = addScheduleTab(scheduleTabs, "Неделя", 6, () -> setScheduleMode(true));
-        gradesTab = addScheduleTab(scheduleTabs, "Оценки", 12, this::showGradesPanel);
+        weekModeTab = addScheduleTab(scheduleTabs, "Неделя", 4, () -> setScheduleMode(true));
+        if (layout.splitTabs) {
+            scheduleTabs = new LinearLayout(this);
+            scheduleTabs.setPadding(dp(12), dp(4), dp(12), 0);
+            root.addView(scheduleTabs, new LinearLayout.LayoutParams(-1, -2));
+        }
+        gradesTab = addScheduleTab(scheduleTabs, "Оценки", layout.splitTabs ? 0 : 4, this::showGradesPanel);
+        pegasTab = addScheduleTab(scheduleTabs, "Пегас", 4, () -> openPegas(PegasLinks.COURSES, ""));
 
         LinearLayout dateRow = new LinearLayout(this);
         dateRow.setGravity(Gravity.CENTER_VERTICAL);
-        dateRow.setPadding(dp(12), dp(5), dp(12), 0);
+        dateRow.setPadding(dp(12), dp(4), dp(12), 0);
         root.addView(dateRow, new LinearLayout.LayoutParams(-1, -2));
         previousGroupWeek = addWeekArrow(dateRow, "‹", "Предыдущая неделя группы", () -> stepGroupWeek(-1));
 
@@ -1185,7 +1211,7 @@ public class MainActivity extends Activity {
 
         LinearLayout statusLine = new LinearLayout(this);
         statusLine.setGravity(Gravity.CENTER_VERTICAL);
-        statusLine.setPadding(dp(18), 0, dp(18), dp(5));
+        statusLine.setPadding(dp(16), 0, dp(16), dp(4));
         root.addView(statusLine, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -1212,13 +1238,24 @@ public class MainActivity extends Activity {
         ScrollView scrollView = new ScrollView(this);
         scheduleScroll = scrollView;
         scrollView.setClipToPadding(false);
-        root.addView(scrollView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-
         listLayout = new LinearLayout(this);
         listLayout.setOrientation(LinearLayout.VERTICAL);
-        listLayout.setPadding(dp(12), dp(4), dp(12), dp(20));
-        scrollView.addView(listLayout);
+        listLayout.setPadding(dp(12), dp(4), dp(12), dp(16));
+        if (layout.scrollHeader) {
+            // In landscape and at large font scales the list must not collapse to zero height.
+            LinearLayout content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            while (root.getChildCount() != 0) {
+                View control = root.getChildAt(0);
+                root.removeViewAt(0);
+                content.addView(control);
+            }
+            content.addView(listLayout, new LinearLayout.LayoutParams(-1, -2));
+            scrollView.addView(content);
+        } else {
+            scrollView.addView(listLayout);
+        }
+        root.addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1));
 
         hiddenWebView = new WebView(this);
         hiddenWebView.setAlpha(0f);
@@ -1231,13 +1268,23 @@ public class MainActivity extends Activity {
         return SCHEDULE_BASE_URL + group;
     }
 
+    private void fitControlLabel(TextView view) {
+        view.setTextSize(13);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            view.setMaxLines(1);
+            int min = dp(11);
+            int max = Math.max(min + 1, Math.round(view.getTextSize()));
+            view.setAutoSizeTextTypeUniformWithConfiguration(min, max, 1, android.util.TypedValue.COMPLEX_UNIT_PX);
+        }
+    }
+
     private TextView scheduleFilter(Runnable action) {
         TextView filter = new TextView(this);
-        filter.setTextSize(13);
+        fitControlLabel(filter);
         filter.setTypeface(Typeface.DEFAULT_BOLD);
         filter.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        filter.setMinHeight(dp(32));
-        filter.setPadding(dp(10), dp(4), dp(10), dp(4));
+        filter.setMinHeight(dp(36));
+        filter.setPadding(dp(8), dp(4), dp(8), dp(4));
         filter.setTextColor(Color.WHITE);
         styleHeaderControl(filter);
         filter.setOnClickListener(v -> action.run());
@@ -1247,7 +1294,7 @@ public class MainActivity extends Activity {
 
     private void styleHeaderControl(View control) {
         control.setBackground(new RippleDrawable(ColorStateList.valueOf(0x28ffffff),
-                pillBackground(0x30ffffff, 0x46ffffff), null));
+                buttonBackground(control == settingsButton ? Color.TRANSPARENT : 0x24ffffff, Color.TRANSPARENT), null));
     }
 
     private TextView addHeaderAction(LinearLayout row, String label, String description, int width, Runnable action) {
@@ -1258,7 +1305,7 @@ public class MainActivity extends Activity {
         button.setGravity(Gravity.CENTER);
         button.setContentDescription(description);
         button.setFocusable(true);
-        styleHeaderControl(button);
+        button.setBackground(pressSurface(Color.TRANSPARENT, Color.TRANSPARENT, Color.WHITE));
         button.setOnClickListener(v -> action.run());
         addPressAnimation(button);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !label.equals(description)) button.setTooltipText(description);
@@ -1273,13 +1320,19 @@ public class MainActivity extends Activity {
         TextView tab = new TextView(this);
         tab.setText(title);
         tab.setTextSize(14);
+        tab.setMinHeight(dp(44));
+        tab.setPadding(dp(4), dp(4), dp(4), dp(4));
+        tab.setMaxLines(1);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            tab.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        }
         tab.setGravity(Gravity.CENTER);
         tab.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(44), 1);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
         params.setMarginStart(dp(margin));
         row.addView(tab, params);
         tab.setOnClickListener(view -> {
-            boolean showMotion = !tab.isSelected() && tab != gradesTab && listLayout != null;
+            boolean showMotion = !tab.isSelected() && (tab == todayModeTab || tab == weekModeTab) && listLayout != null;
             action.run();
             if (showMotion) animateScheduleCards();
         });
@@ -1308,10 +1361,11 @@ public class MainActivity extends Activity {
     }
 
     private void updateScheduleTabs() {
-        if (todayModeTab == null || weekModeTab == null || gradesTab == null) return;
+        if (todayModeTab == null || weekModeTab == null || gradesTab == null || pegasTab == null) return;
         styleScheduleTab(todayModeTab, !showWholeWeek);
         styleScheduleTab(weekModeTab, showWholeWeek);
         styleScheduleTab(gradesTab, false);
+        styleScheduleTab(pegasTab, false);
         updateGroupWeekNavigation(Calendar.getInstance());
     }
 
@@ -1321,7 +1375,7 @@ public class MainActivity extends Activity {
         button.setContentDescription(description);
         button.setFocusable(true);
         button.setTypeface(Typeface.DEFAULT_BOLD);
-        button.setTextSize(25);
+        button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 25);
         button.setGravity(Gravity.CENTER);
         row.addView(button, new LinearLayout.LayoutParams(dp(44), dp(44)));
         button.setOnClickListener(v -> action.run());
@@ -1344,12 +1398,16 @@ public class MainActivity extends Activity {
                 ? "Вернуться к ближайшей неделе группы" : "Вернуться к текущей неделе группы";
         dateView.setMinHeight(dp(showRange ? 44 : 34));
         dateView.setGravity(showRange ? Gravity.CENTER : Gravity.CENTER_VERTICAL | Gravity.START);
-        dateView.setText(canReturn ? period + "  ↺" : period);
+        String displayPeriod = showRange ? layout.week(period) : period;
+        if (!showWholeWeek && showRange && layout.hideRepeatedTitle) {
+            displayPeriod = "Следующая неделя\n" + displayPeriod;
+        }
+        dateView.setText(canReturn ? displayPeriod + "\u00a0↺" : displayPeriod);
         dateView.setTextColor(canReturn ? greenDark : textMain);
         dateView.setBackground(canReturn ? pressSurface(greenSoft, border, greenDark) : null);
         dateView.setClickable(canReturn);
         dateView.setFocusable(canReturn);
-        dateView.setContentDescription(canReturn ? period + ". " + returnLabel : null);
+        dateView.setContentDescription(canReturn ? period + ". " + returnLabel : period);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) dateView.setTooltipText(canReturn ? returnLabel : null);
     }
 
@@ -1370,7 +1428,7 @@ public class MainActivity extends Activity {
     private void styleScheduleTab(TextView tab, boolean selected) {
         tab.setSelected(selected);
         tab.setTextColor(selected ? Color.WHITE : greenDark);
-        tab.setBackground(pressSurface(selected ? green : cardSurface, selected ? green : border,
+        tab.setBackground(pressSurface(selected ? green : Color.TRANSPARENT, Color.TRANSPARENT,
                 selected ? Color.WHITE : greenDark));
     }
 
@@ -1505,6 +1563,7 @@ public class MainActivity extends Activity {
                 front = child;
             }
         }
+        updateSystemBars(front == rootLayout);
         for (int i = 0; i < appFrame.getChildCount(); i++) {
             View child = appFrame.getChildAt(i);
             child.setImportantForAccessibility(child == front ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -1653,7 +1712,7 @@ public class MainActivity extends Activity {
         settingsPanel = new LinearLayout(this);
         settingsPanel.setOrientation(LinearLayout.VERTICAL);
         settingsPanel.setBackgroundColor(background);
-        settingsPanel.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(14));
+        settingsPanel.setPadding(dp(14), dp(8), dp(14), dp(14));
         settingsPanel.setVisibility(View.GONE);
         settingsPanel.setClickable(true);
         settingsPanel.setFocusable(true);
@@ -1668,7 +1727,7 @@ public class MainActivity extends Activity {
 
         settingsPanel.removeAllViews();
         settingsPanel.setBackgroundColor(background);
-        settingsPanel.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(14));
+        settingsPanel.setPadding(dp(14), dp(8), dp(14), dp(14));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -1679,14 +1738,15 @@ public class MainActivity extends Activity {
         TextView title = new TextView(this);
         title.setText("Настройки");
         title.setTextColor(textMain);
-        title.setTextSize(28);
+        title.setTextSize(23);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
         TextView close = new TextView(this);
         close.setText("×");
+        close.setContentDescription("Закрыть настройки");
         close.setTextColor(textMain);
-        close.setTextSize(26);
+        close.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 26);
         close.setGravity(Gravity.CENTER);
         close.setTypeface(Typeface.DEFAULT_BOLD);
         close.setBackground(pillBackground(greenSoft, border));
@@ -1694,14 +1754,13 @@ public class MainActivity extends Activity {
         top.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         TextView info = new TextView(this);
-        info.setText("Группа " + scheduleGroup + " • " + subgroupDisplay() + "\n" +
-                "Режим: " + (showWholeWeek ? "вся неделя" : "сегодня"));
+        info.setText("Группа " + scheduleGroup + " · " + subgroupDisplay());
         info.setTextColor(textMuted);
         info.setTextSize(14);
         info.setLineSpacing(dp(2), 1.0f);
         LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        infoParams.setMargins(0, dp(8), 0, dp(14));
+        infoParams.setMargins(0, dp(4), 0, dp(4));
         settingsPanel.addView(info, infoParams);
 
         ScrollView scroll = new ScrollView(this);
@@ -1730,154 +1789,59 @@ public class MainActivity extends Activity {
 
     private void addSettingsSection(String title) {
         TextView section = new TextView(this);
-        section.setText(title.toUpperCase(ru));
+        section.setText(title);
         section.setTextColor(greenDark);
-        section.setTextSize(12);
+        section.setTextSize(14);
         section.setTypeface(Typeface.DEFAULT_BOLD);
-        section.setLetterSpacing(0.08f);
         section.setPadding(dp(4), dp(4), dp(4), dp(2));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, dp(13), 0, dp(7));
+        params.setMargins(0, dp(8), 0, dp(6));
         settingsPanelContent.addView(section, params);
     }
     private void addSettingsQuickActions() {
         LinearLayout card = settingsCard();
+        card.setClickable(false);
+        card.setFocusable(false);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(12), dp(12), dp(12), dp(12));
-
-        settingsMainQuickButton(card, "Оценки", "журнал СПО, семестры, недели и проблемы", v -> showGradesPanel());
-
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams row1Params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        row1Params.setMargins(0, dp(8), 0, 0);
-        card.addView(row1, row1Params);
-
-        settingsQuickButton(row1, "Преподы", "расписание", v -> showTeachersPanel(), true);
-        settingsQuickButton(row1, "Аудитории", "корпус → аудитория", v -> showAuditoriumMenuPanel(), false);
-
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams row2Params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        row2Params.setMargins(0, dp(8), 0, 0);
-        card.addView(row2, row2Params);
-
-        settingsQuickButton(row2, "Темы", themeDisplayName(themeMode), v -> showThemePanel(), true);
-        settingsQuickButton(row2, "Обновить", "GitHub", v -> checkForUpdates(true), false);
-
+        card.setPadding(dp(4), dp(4), dp(4), dp(4));
+        addQuickActions(card, "Оценки", this::showGradesPanel,
+                "Пегас", () -> openPegas(PegasLinks.COURSES, ""));
+        addQuickActions(card, "Преподаватели", this::showTeachersPanel, "Аудитории", this::showAuditoriumMenuPanel);
+        addQuickActions(card, "Темы", this::showThemePanel, "Обновить", () -> checkForUpdates(true));
         addSettingsCard(card);
     }
 
-
-
-
-
-
-
-
-
-    private void settingsMainQuickButton(LinearLayout parent, String title, String subtitle, View.OnClickListener listener) {
-        LinearLayout button = new LinearLayout(this);
-        button.setOrientation(LinearLayout.VERTICAL);
-        button.setGravity(Gravity.CENTER);
-        button.setMinimumHeight(dp(92));
-        button.setPadding(dp(16), dp(16), dp(16), dp(16));
-
-        int bg = blendColor(quickButtonBg(title), green, darkMode ? 0.12f : 0.08f);
-        int stroke = quickButtonStroke(title);
-        int accent = quickButtonAccent(title);
-
-        button.setBackground(buttonBackground(bg, stroke));
-        button.setElevation(dp(2));
-        button.setClickable(true);
-        button.setFocusable(true);
-        button.setOnClickListener(listener);
-        addPressAnimation(button);
-
-        TextView titleView = new TextView(this);
-        titleView.setText(title);
-        titleView.setTextColor(accent);
-        titleView.setTextSize(23);
-        titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        titleView.setGravity(Gravity.CENTER);
-        button.addView(titleView);
-
-        TextView subView = new TextView(this);
-        subView.setText(subtitle);
-        subView.setTextColor(textMuted);
-        subView.setTextSize(12);
-        subView.setGravity(Gravity.CENTER);
-        subView.setSingleLine(false);
-        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        subParams.setMargins(0, dp(5), 0, 0);
-        button.addView(subView, subParams);
-
-        parent.addView(button, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        startQuickButtonAppearAnimation(button, 20);
-        startQuickButtonShimmer(button, title);
-        startButtonPulseAnimation(button);
+    private void addQuickActions(LinearLayout parent, String first, Runnable openFirst,
+                                 String second, Runnable openSecond) {
+        if (parent.getChildCount() != 0) addDivider(parent, 8);
+        if (layout.singleColumn) {
+            parent.addView(quickAction(first, openFirst), new LinearLayout.LayoutParams(-1, -2));
+            addDivider(parent, 8);
+            parent.addView(quickAction(second, openSecond), new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(quickAction(first, openFirst), new LinearLayout.LayoutParams(0, -2, 1));
+            View divider = new View(this);
+            divider.setBackgroundColor(border);
+            row.addView(divider, new LinearLayout.LayoutParams(Math.max(1, dp(1) / 2), dp(24)));
+            row.addView(quickAction(second, openSecond), new LinearLayout.LayoutParams(0, -2, 1));
+            parent.addView(row);
+        }
     }
 
-    private void settingsQuickButton(LinearLayout row, String title, String subtitle, View.OnClickListener listener, boolean left) {
-        LinearLayout button = new LinearLayout(this);
-        button.setOrientation(LinearLayout.VERTICAL);
-        button.setGravity(Gravity.CENTER);
-        button.setMinimumHeight(dp(72));
-        button.setPadding(dp(12), dp(10), dp(12), dp(10));
-
-        int bg = quickButtonBg(title);
-        int stroke = quickButtonStroke(title);
-        int accent = quickButtonAccent(title);
-
-        button.setBackground(buttonBackground(bg, stroke));
-        button.setElevation(dp(1));
-        button.setClickable(true);
-        button.setFocusable(true);
-        button.setOnClickListener(listener);
-        addPressAnimation(button);
-
-        TextView titleView = new TextView(this);
-        titleView.setText(title);
-        titleView.setTextColor(accent);
-        titleView.setTextSize(15);
-        titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        titleView.setGravity(Gravity.CENTER);
-        button.addView(titleView);
-
-        TextView subView = new TextView(this);
-        subView.setText(subtitle);
-        subView.setTextColor(textMuted);
-        subView.setTextSize(11);
-        subView.setGravity(Gravity.CENTER);
-        subView.setSingleLine(true);
-        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        subParams.setMargins(0, dp(3), 0, 0);
-        button.addView(subView, subParams);
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        if (!left) params.setMargins(dp(8), 0, 0, 0);
-        row.addView(button, params);
-
-        startQuickButtonAppearAnimation(button, left ? 30 : 110);
-        startQuickButtonShimmer(button, title);
+    private TextView quickAction(String title, Runnable open) {
+        TextView action = scheduleText(title, 14, greenDark, true);
+        action.setGravity(Gravity.CENTER_VERTICAL | (layout.singleColumn ? Gravity.START : Gravity.CENTER_HORIZONTAL));
+        action.setPadding(dp(8), dp(8), dp(8), dp(8));
+        action.setMinHeight(dp(48));
+        action.setBackground(pressSurface(Color.TRANSPARENT, Color.TRANSPARENT, greenDark));
+        action.setFocusable(true);
+        action.setOnClickListener(v -> open.run());
+        addPressAnimation(action);
+        return action;
     }
-
-
-
-
-
-
-
-
-
-
 
     private void addPressAnimation(View view) {
         view.setOnTouchListener((v, event) -> {
@@ -1898,91 +1862,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void startQuickButtonShimmer(LinearLayout button, String title) {
-        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(1500);
-        animator.setRepeatCount(1);
-        animator.setRepeatMode(ValueAnimator.REVERSE);
-
-        animator.addUpdateListener(animation -> {
-            if (button.getParent() == null) {
-                animation.cancel();
-                return;
-            }
-
-            float value = (float) animation.getAnimatedValue();
-
-            int base = quickButtonBg(title);
-            int accent = quickButtonAccent(title);
-
-            int left = blendColor(base, accent, darkMode ? 0.10f + value * 0.18f : 0.16f + value * 0.22f);
-            int center = blendColor(base, cardSurface, darkMode ? 0.03f + value * 0.05f : 0.05f + value * 0.08f);
-            int right = blendColor(base, accent, darkMode ? 0.24f - value * 0.12f : 0.32f - value * 0.18f);
-
-            GradientDrawable drawable = new GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    new int[]{left, center, right});
-            drawable.setCornerRadius(dp(16));
-            drawable.setStroke(dp(1), blendColor(quickButtonStroke(title), accent, 0.25f + value * 0.25f));
-
-            button.setBackground(drawable);
-        });
-
-        button.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override
-            public void onViewAttachedToWindow(View v) {
-            }
-
-            @Override
-            public void onViewDetachedFromWindow(View v) {
-                animator.cancel();
-            }
-        });
-
-        animator.start();
-    }
-
-
-
-    private void startQuickButtonAppearAnimation(View view, int delayMs) {
-        view.setAlpha(0f);
-        view.setTranslationY(dp(8));
-        view.postDelayed(() -> view.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(240)
-                .start(), delayMs);
-    }
-    private int quickButtonIndex(String title) {
-        String t = title == null ? "" : title.toLowerCase(ru);
-
-        if (t.contains("оцен")) return 0;
-        if (t.contains("преп")) return 1;
-        if (t.contains("тем")) return 2;
-        if (t.contains("обнов")) return 3;
-        if (t.contains("ауд")) return 4;
-        if (t.contains("груп")) return 5;
-
-        return 1;
-    }
-
-    private int quickButtonBg(String title) {
-        int index = quickButtonIndex(title);
-        float amount = darkMode ? 0.08f + index * 0.06f : 0.10f + index * 0.055f;
-        return blendColor(cardSurface, green, amount);
-    }
-    private int quickButtonStroke(String title) {
-        int index = quickButtonIndex(title);
-        return blendColor(border, green, darkMode ? 0.30f + index * 0.08f : 0.24f + index * 0.07f);
-    }
-    private int quickButtonAccent(String title) {
-        int index = quickButtonIndex(title);
-        return blendColor(greenDark, green, darkMode ? 0.08f + index * 0.06f : 0.06f + index * 0.05f);
-    }
-
-
-
-
     private void addModeSwitch() {
         LinearLayout card = settingsCard();
         card.setOrientation(LinearLayout.HORIZONTAL);
@@ -2000,7 +1879,7 @@ public class MainActivity extends Activity {
         textBox.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(showWholeWeek ? "Сейчас показываются все пары на неделе" : "Сейчас показываются только пары на сегодня");
+        sub.setText(showWholeWeek ? "Все дни недели" : "Пары на сегодня");
         sub.setTextColor(textMuted);
         sub.setTextSize(13);
         LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
@@ -2163,7 +2042,7 @@ public class MainActivity extends Activity {
         themePanel = new LinearLayout(this);
         themePanel.setOrientation(LinearLayout.VERTICAL);
         themePanel.setBackgroundColor(background);
-        themePanel.setPadding(dp(16), getStatusBarHeight() + dp(8), dp(16), dp(12));
+        themePanel.setPadding(dp(16), dp(8), dp(16), dp(12));
         themePanel.setVisibility(View.GONE);
         themePanel.setClickable(true);
         themePanel.setFocusable(true);
@@ -2188,7 +2067,7 @@ public class MainActivity extends Activity {
         back.setText("‹");
         back.setContentDescription("Назад из тем");
         back.setTextColor(textMain);
-        back.setTextSize(30);
+        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
         back.setGravity(Gravity.CENTER);
         back.setTypeface(Typeface.DEFAULT_BOLD);
         back.setBackground(pillBackground(greenSoft, border));
@@ -2217,6 +2096,7 @@ public class MainActivity extends Activity {
         titles.addView(current);
 
         LinearLayout segments = new LinearLayout(this);
+        segments.setBaselineAligned(false);
         segments.setPadding(dp(4), dp(4), dp(4), dp(4));
         segments.setBackground(locationBackground(cardSurface, border));
         LinearLayout.LayoutParams segmentParams = new LinearLayout.LayoutParams(
@@ -2288,7 +2168,7 @@ public class MainActivity extends Activity {
         segment.setText(category.label);
         segment.setSelected(active);
         segment.setTextColor(active ? Color.WHITE : greenDark);
-        segment.setTextSize(13);
+        fitControlLabel(segment);
         segment.setTypeface(Typeface.DEFAULT_BOLD);
         segment.setGravity(Gravity.CENTER);
         segment.setMinHeight(dp(48));
@@ -2342,7 +2222,7 @@ public class MainActivity extends Activity {
         if (active) {
             TextView check = new TextView(this);
             check.setText("✓");
-            check.setTextSize(15);
+            check.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15);
             check.setTypeface(Typeface.DEFAULT_BOLD);
             check.setTextColor(Color.WHITE);
             check.setGravity(Gravity.CENTER);
@@ -2371,7 +2251,7 @@ public class MainActivity extends Activity {
         TextView title = new TextView(this);
         title.setText("Расписание");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(11);
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 11);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setPadding(dp(7), 0, dp(5), 0);
@@ -2394,7 +2274,7 @@ public class MainActivity extends Activity {
         TextView time = new TextView(this);
         time.setText("08:30–10:05");
         time.setTextColor(theme.text);
-        time.setTextSize(10);
+        time.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 10);
         time.setSingleLine(true);
         time.setPadding(dp(6), 0, 0, 0);
         line.addView(time, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
@@ -2456,8 +2336,8 @@ public class MainActivity extends Activity {
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, dp(4), 0, dp(22));
-        settingsPanel.addView(version, params);
+        params.setMargins(0, dp(4), 0, dp(4));
+        settingsPanelContent.addView(version, params);
     }
 
 
@@ -2606,7 +2486,7 @@ public class MainActivity extends Activity {
         gradesPanel = new LinearLayout(this);
         gradesPanel.setOrientation(LinearLayout.VERTICAL);
         gradesPanel.setBackgroundColor(background);
-        gradesPanel.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(14));
+        gradesPanel.setPadding(dp(14), dp(8), dp(14), dp(14));
         gradesPanel.setVisibility(View.GONE);
         gradesPanel.setClickable(true);
         gradesPanel.setFocusable(true);
@@ -2621,7 +2501,7 @@ public class MainActivity extends Activity {
 
         gradesPanel.removeAllViews();
         gradesPanel.setBackgroundColor(background);
-        gradesPanel.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(14));
+        gradesPanel.setPadding(dp(14), dp(8), dp(14), dp(14));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -2632,7 +2512,7 @@ public class MainActivity extends Activity {
         TextView back = new TextView(this);
         back.setText("‹");
         back.setTextColor(textMain);
-        back.setTextSize(30);
+        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
         back.setGravity(Gravity.CENTER);
         back.setTypeface(Typeface.DEFAULT_BOLD);
         back.setBackground(pillBackground(greenSoft, border));
@@ -2672,26 +2552,15 @@ public class MainActivity extends Activity {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(2), dp(2), dp(2), dp(2));
 
-        TextView marker = new TextView(this);
-        marker.setText("i");
-        marker.setTextColor(Color.WHITE);
-        marker.setTextSize(13);
-        marker.setTypeface(Typeface.DEFAULT_BOLD);
-        marker.setGravity(Gravity.CENTER);
-        marker.setBackground(pillBackground(green, green));
-        LinearLayout.LayoutParams markerParams = new LinearLayout.LayoutParams(dp(28), dp(28));
-        markerParams.setMargins(0, 0, dp(10), 0);
-        header.addView(marker, markerParams);
-        startSoftBreathingAnimation(marker);
-
         TextView title = new TextView(this);
         title.setText(titleText);
         title.setTextColor(textMain);
-        title.setTextSize(18);
+        title.setTextSize(16);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setSingleLine(false);
         header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
+        if (layout.singleColumn || "подсказка".equals(badgeText)) return header;
         TextView badge = new TextView(this);
         badge.setText(badgeText);
         badge.setTextColor(greenDark);
@@ -2836,31 +2705,6 @@ public class MainActivity extends Activity {
     }
 
 
-    private void startButtonPulseAnimation(View view) {
-        if (view == null) return;
-
-        view.postDelayed(() -> {
-            if (view.getParent() == null) return;
-
-            view.animate()
-                    .scaleX(1.018f)
-                    .scaleY(1.018f)
-                    .alpha(0.94f)
-                    .setDuration(900)
-                    .withEndAction(() -> {
-                        if (view.getParent() == null) return;
-
-                        view.animate()
-                                .scaleX(1.0f)
-                                .scaleY(1.0f)
-                                .alpha(1.0f)
-                                .setDuration(900)
-                                .start();
-                    })
-                    .start();
-        }, 450);
-    }
-
     private void startBackgroundBreathingAnimation() {
         if (backgroundBreathingAnimator != null) {
             backgroundBreathingAnimator.cancel();
@@ -2925,32 +2769,6 @@ public class MainActivity extends Activity {
         headerBreathingAnimator.start();
     }
 
-    private void startSoftBreathingAnimation(View view) {
-        if (view == null) return;
-
-        view.postDelayed(() -> {
-            if (view.getParent() == null) return;
-
-            view.animate()
-                    .scaleX(1.025f)
-                    .scaleY(1.025f)
-                    .alpha(0.96f)
-                    .setDuration(1150)
-                    .withEndAction(() -> {
-                        if (view.getParent() == null) return;
-
-                        view.animate()
-                                .scaleX(1.0f)
-                                .scaleY(1.0f)
-                                .alpha(1.0f)
-                                .setDuration(1150)
-                                .withEndAction(() -> startSoftBreathingAnimation(view))
-                                .start();
-                    })
-                    .start();
-        }, 350);
-    }
-
     private void addGradesJournalStatusCard() {
         LinearLayout statusCard = settingsCard();
         statusCard.setOrientation(LinearLayout.VERTICAL);
@@ -2973,7 +2791,6 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(30), dp(30));
         dotParams.setMargins(0, 0, dp(10), 0);
         row.addView(dot, dotParams);
-        startSoftBreathingAnimation(dot);
 
         TextView title = new TextView(this);
         title.setText(gradesJournalReady ? "Журнал открыт" : "Открываю журнал");
@@ -2991,7 +2808,6 @@ public class MainActivity extends Activity {
         badge.setPadding(dp(9), dp(5), dp(9), dp(5));
         badge.setBackground(pillBackground(gradesJournalReady ? greenSoft : cardSurface, border));
         row.addView(badge);
-        startButtonPulseAnimation(badge);
 
         TextView subtitle = new TextView(this);
         subtitle.setText(gradesJournalReady
@@ -3050,7 +2866,7 @@ public class MainActivity extends Activity {
             info.addView(gradesHintHeader("Вход в личный кабинет", "подсказка"));
 
             TextView note = new TextView(this);
-            note.setText("Пароль можно сохранить на устройстве: он хранится не открытым текстом, а в зашифрованном виде через Android Keystore.");
+            note.setText("Если включить «Запомнить пароль», приложение сохранит его на телефоне в зашифрованном виде.");
             note.setTextColor(textMuted);
             note.setTextSize(13);
             note.setLineSpacing(dp(2), 1.0f);
@@ -3092,7 +2908,7 @@ public class MainActivity extends Activity {
         addGradesView(rememberPasswordCheck, 8);
 
         TextView loginButton = gradesBigButton(savedPassword.isEmpty()
-                ? "Войти и открыть журнал СПО"
+                ? "Войти в журнал СПО"
                 : "Войти сохранённым паролем");
         loginButton.setOnClickListener(v -> {
             String login = loginInput.getText() == null ? "" : loginInput.getText().toString().trim();
@@ -3330,9 +3146,9 @@ public class MainActivity extends Activity {
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setGravity(Gravity.CENTER);
         button.setPadding(dp(12), dp(13), dp(12), dp(13));
-        button.setBackground(pillBackground(green, green));
-        startSoftBreathingAnimation(button);
-        startButtonPulseAnimation(button);
+        button.setMinHeight(dp(48));
+        button.setBackground(pressSurface(green, green, Color.WHITE));
+        addPressAnimation(button);
         return button;
     }
 
@@ -3344,8 +3160,9 @@ public class MainActivity extends Activity {
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setGravity(Gravity.CENTER);
         button.setPadding(dp(10), dp(11), dp(10), dp(11));
-        button.setBackground(pillBackground(greenSoft, border));
-        startButtonPulseAnimation(button);
+        button.setMinHeight(dp(48));
+        button.setBackground(pressSurface(greenSoft, border, greenDark));
+        addPressAnimation(button);
         return button;
     }
 
@@ -5170,7 +4987,7 @@ public class MainActivity extends Activity {
         auditoriumPanel = new LinearLayout(this);
         auditoriumPanel.setOrientation(LinearLayout.VERTICAL);
         auditoriumPanel.setBackgroundColor(background);
-        auditoriumPanel.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(14));
+        auditoriumPanel.setPadding(dp(14), dp(8), dp(14), dp(14));
         auditoriumPanel.setVisibility(View.GONE);
         auditoriumPanel.setClickable(true);
         auditoriumPanel.setFocusable(true);
@@ -5191,7 +5008,7 @@ public class MainActivity extends Activity {
         teachersPanel = new LinearLayout(this);
         teachersPanel.setOrientation(LinearLayout.VERTICAL);
         teachersPanel.setBackgroundColor(background);
-        teachersPanel.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(14));
+        teachersPanel.setPadding(dp(14), dp(8), dp(14), dp(14));
         teachersPanel.setVisibility(View.GONE);
         teachersPanel.setClickable(true);
         teachersPanel.setFocusable(true);
@@ -5206,7 +5023,7 @@ public class MainActivity extends Activity {
 
         teachersPanel.removeAllViews();
         teachersPanel.setBackgroundColor(background);
-        teachersPanel.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(14));
+        teachersPanel.setPadding(dp(14), dp(8), dp(14), dp(14));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -5219,7 +5036,7 @@ public class MainActivity extends Activity {
         back.setContentDescription(teacherScheduleOpen && !teacherScheduleFromGroup
                 ? "К списку преподавателей" : "Назад");
         back.setTextColor(textMain);
-        back.setTextSize(30);
+        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
         back.setGravity(Gravity.CENTER);
         back.setTypeface(Typeface.DEFAULT_BOLD);
         back.setBackground(pillBackground(greenSoft, border));
@@ -5265,7 +5082,6 @@ public class MainActivity extends Activity {
                 }
                 @Override public void afterTextChanged(Editable s) {}
             });
-            addTeacherFilters();
         } else {
             teacherFilters = null;
             teacherCatalogSummary = null;
@@ -5276,21 +5092,26 @@ public class MainActivity extends Activity {
         teachersPanel.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
+        teacherScroll = scroll;
+        LinearLayout results = new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(results);
+        if (!teacherScheduleOpen) addTeacherFilters(results);
         teachersPanelContent = new LinearLayout(this);
         teachersPanelContent.setOrientation(LinearLayout.VERTICAL);
         teachersPanelContent.setPadding(0, 0, 0, dp(20));
-        scroll.addView(teachersPanelContent);
+        results.addView(teachersPanelContent);
 
         if (!teacherScheduleOpen) {
             renderTeacherList(query);
         }
     }
 
-    private void addTeacherFilters() {
+    private void addTeacherFilters(LinearLayout results) {
         teacherFilters = new LinearLayout(this);
         teacherFilters.setOrientation(LinearLayout.HORIZONTAL);
         teacherFilters.setGravity(Gravity.CENTER_VERTICAL);
-        teachersPanel.addView(teacherFilters, new LinearLayout.LayoutParams(-1, -2));
+        results.addView(teacherFilters, new LinearLayout.LayoutParams(-1, -2));
 
         teacherFacultyFilter = createTeacherFilter("Факультеты", true);
         teacherDepartmentFilter = createTeacherFilter("Кафедры", false);
@@ -5299,17 +5120,20 @@ public class MainActivity extends Activity {
         teacherCatalogSummary.setTextColor(textMuted);
         teacherCatalogSummary.setTextSize(12);
         teacherCatalogSummary.setPadding(dp(4), dp(6), dp(4), dp(8));
-        teachersPanel.addView(teacherCatalogSummary, new LinearLayout.LayoutParams(-1, -2));
+        results.addView(teacherCatalogSummary, new LinearLayout.LayoutParams(-1, -2));
         syncTeacherFilters();
     }
 
     private TextView createTeacherFilter(String label, boolean faculty) {
         TextView button = teacherActionButton(label);
         button.setTextSize(13);
+        button.setTextColor(greenDark);
+        button.setBackground(pressSurface(greenSoft, Color.TRANSPARENT, greenDark));
+        button.setPadding(dp(6), dp(6), dp(6), dp(6));
         button.setMaxLines(2);
         button.setEllipsize(android.text.TextUtils.TruncateAt.END);
         button.setOnClickListener(view -> showTeacherCatalogChooser(faculty));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(55), 1);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
         if (!faculty) params.leftMargin = dp(8);
         teacherFilters.addView(button, params);
         return button;
@@ -5322,9 +5146,9 @@ public class MainActivity extends Activity {
 
         String faculty = teacherFacultyId.isEmpty() ? "Все факультеты" : teacherCatalog.facultyName(teacherFacultyId);
         String department = teacherDepartmentId.isEmpty() ? "Все кафедры" : teacherCatalog.departmentName(teacherDepartmentId);
-        teacherFacultyFilter.setText(faculty + " ▾");
+        teacherFacultyFilter.setText((layout.singleColumn && teacherFacultyId.isEmpty() ? "Факультеты" : faculty) + "\u00a0▾");
         teacherFacultyFilter.setContentDescription("Факультет: " + faculty);
-        teacherDepartmentFilter.setText(department + " ▾");
+        teacherDepartmentFilter.setText((layout.singleColumn && teacherDepartmentId.isEmpty() ? "Кафедры" : department) + "\u00a0▾");
         teacherDepartmentFilter.setContentDescription("Кафедра: " + department);
     }
 
@@ -5354,9 +5178,7 @@ public class MainActivity extends Activity {
                     teacherVisibleCount = TEACHER_PAGE_SIZE;
                     syncTeacherFilters();
                     renderTeacherList(teacherSearchQuery);
-                    if (teachersPanelContent.getParent() instanceof ScrollView) {
-                        ((ScrollView) teachersPanelContent.getParent()).scrollTo(0, 0);
-                    }
+                    teacherScroll.scrollTo(0, 0);
                     refreshSelectedTeacherDepartment();
                 })
                 .setNegativeButton("Закрыть", null)
@@ -5543,7 +5365,7 @@ public class MainActivity extends Activity {
         } else if (found > teacherVisibleCount) {
             TextView more = teacherActionButton("Показать ещё");
             more.setOnClickListener(view -> {
-                ScrollView scroll = (ScrollView) teachersPanelContent.getParent();
+                ScrollView scroll = teacherScroll;
                 int offset = scroll.getScrollY();
                 teacherVisibleCount += TEACHER_PAGE_SIZE;
                 renderTeacherList(teacherSearchQuery);
@@ -5909,7 +5731,6 @@ public class MainActivity extends Activity {
         status.setPadding(dp(9), dp(5), dp(9), dp(5));
         status.setBackground(pillBackground(hasGradesSelection() ? greenSoft : cardSurface, border));
         header.addView(status);
-        startButtonPulseAnimation(status);
 
         TextView hint = new TextView(this);
         hint.setText("Нажми прямо на плашку «Семестр» или «Неделя», чтобы выбрать нужное.");
@@ -5968,7 +5789,7 @@ public class MainActivity extends Activity {
         view.setLineSpacing(dp(3), 1.0f);
         view.setClickable(true);
         view.setFocusable(true);
-        startButtonPulseAnimation(view);
+        addPressAnimation(view);
         return view;
     }
 
@@ -6211,60 +6032,13 @@ public class MainActivity extends Activity {
 
 
     private void addTeacherScheduleDayBlock(DaySchedule day) {
-        LinearLayout dayCard = new LinearLayout(this);
-        dayCard.setOrientation(LinearLayout.VERTICAL);
-        dayCard.setPadding(dp(10), dp(10), dp(10), dp(8));
-        dayCard.setBackground(cardBackground(day.isToday ? greenSoft : cardSurface));
-        dayCard.setElevation(dp(1));
-
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(10), dp(6), dp(10), dp(6));
-        header.setBackground(pillBackground(day.isToday ? greenSoft : cardSurface, day.isToday ? green : border));
-        dayCard.addView(header);
-
-        LinearLayout dayTextBox = new LinearLayout(this);
-        dayTextBox.setOrientation(LinearLayout.VERTICAL);
-        header.addView(dayTextBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
-        TextView dayTitle = new TextView(this);
-        String label = day.dayName;
-        if (day.isToday) label += " • сегодня";
-        dayTitle.setText(label);
-        dayTitle.setTextColor(day.isToday ? greenDark : textMain);
-        dayTitle.setTextSize(16);
-        dayTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        dayTextBox.addView(dayTitle);
-
-        TextView dayDate = new TextView(this);
-        dayDate.setText(day.displayDate);
-        dayDate.setTextColor(textMuted);
-        dayDate.setTextSize(12);
-        dayTextBox.addView(dayDate);
-
-        TextView countView = new TextView(this);
-        countView.setText(pairCountText(day.pairs == null ? 0 : day.pairs.size()));
-        countView.setTextColor(day.isToday ? Color.WHITE : greenDark);
-        countView.setTextSize(13);
-        countView.setTypeface(Typeface.DEFAULT_BOLD);
-        countView.setGravity(Gravity.CENTER);
-        countView.setPadding(dp(10), dp(5), dp(10), dp(5));
-        countView.setBackground(pillBackground(day.isToday ? green : greenSoft, day.isToday ? green : border));
-        header.addView(countView);
-
+        LinearLayout dayCard = scheduleDay(day, day.pairs == null ? 0 : day.pairs.size());
         if (day.pairs == null || day.pairs.isEmpty()) {
             addTeacherNoPairsRow(dayCard);
         } else {
-            for (String pair : day.pairs) {
-                addTeacherWeekPairRow(dayCard, pair, day);
-            }
+            for (String pair : day.pairs) addWeekLesson(dayCard, pair, day, true);
         }
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, 0, 0, dp(10));
-        teachersPanelContent.addView(dayCard, params);
+        teachersPanelContent.addView(dayCard, dayMargins());
     }
 
     private void addTeacherNoPairsRow(LinearLayout parent) {
@@ -6288,73 +6062,6 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         subtitleParams.setMargins(0, dp(3), 0, 0);
         row.addView(subtitle, subtitleParams);
-
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowParams.setMargins(0, dp(7), 0, 0);
-        parent.addView(row, rowParams);
-    }
-
-    private void addTeacherWeekPairRow(LinearLayout parent, String pairText, DaySchedule day) {
-        ParsedPair parsed = parsePairCard(pairText);
-        boolean currentPair = day.isToday && isCurrentPair(parsed);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(dp(10), dp(8), dp(10), dp(8));
-        row.setBackground(locationBackground(currentPair ? greenSoft : cardSurface, currentPair ? green : border));
-
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(top);
-
-        TextView pairChip = new TextView(this);
-        String pairLabel = parsed.pairName == null ? "пара" : parsed.pairName.replace(" пара", "");
-        pairChip.setText(currentPair ? pairLabel + " • сейчас" : pairLabel);
-        pairChip.setTextColor(currentPair ? Color.WHITE : greenDark);
-        pairChip.setTextSize(12);
-        pairChip.setTypeface(Typeface.DEFAULT_BOLD);
-        pairChip.setGravity(Gravity.CENTER);
-        pairChip.setPadding(dp(8), dp(3), dp(8), dp(3));
-        pairChip.setBackground(pillBackground(currentPair ? green : greenSoft, currentPair ? green : border));
-        top.addView(pairChip);
-
-        TextView lessonView = new TextView(this);
-        String lesson = teacherSubject(parsed);
-        lessonView.setText(lesson.isEmpty() ? "Пара" : lesson);
-        bindDirectorySubject(lessonView, parsed, day.displayDate);
-        lessonView.setTextColor(textMain);
-        lessonView.setTextSize(14);
-        lessonView.setTypeface(Typeface.DEFAULT_BOLD);
-        lessonView.setSingleLine(false);
-        LinearLayout.LayoutParams lessonParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        lessonParams.setMargins(dp(8), 0, dp(8), 0);
-        top.addView(lessonView, lessonParams);
-
-        TextView timeView = new TextView(this);
-        timeView.setText(parsed.time == null ? "" : parsed.time);
-        timeView.setTextColor(textMain);
-        timeView.setTextSize(13);
-        timeView.setTypeface(Typeface.DEFAULT_BOLD);
-        timeView.setGravity(Gravity.RIGHT);
-        top.addView(timeView);
-
-        addLessonGroupLinks(row, parsed);
-        TextView placeView = new TextView(this);
-        String place = teacherPlace(parsed)
-                .replace("Аудитория/корпус:", "")
-                .replace("Аудитория:", "")
-                .trim();
-        placeView.setText(place);
-        placeView.setTextColor(greenDark);
-        placeView.setTextSize(12);
-        placeView.setTypeface(Typeface.DEFAULT_BOLD);
-        if (!place.isEmpty()) {
-            LinearLayout.LayoutParams placeParams = new LinearLayout.LayoutParams(-1, -2);
-            placeParams.setMargins(0, dp(5), 0, 0);
-            row.addView(placeView, placeParams);
-        }
 
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -6606,11 +6313,11 @@ public class MainActivity extends Activity {
 
     private void updateSubgroupUi() {
         if (groupPill != null) {
-            groupPill.setText("Группа " + scheduleGroup + " ▾");
+            groupPill.setText(layout.group(scheduleGroup));
             groupPill.setContentDescription("Сменить группу. Сейчас: " + scheduleGroup);
         }
         if (subgroupPill != null) {
-            subgroupPill.setText(subgroupDisplayShort() + " ▾");
+            subgroupPill.setText(layout.subgroup(subgroupDisplayShort()));
             subgroupPill.setContentDescription("Сменить подгруппу. Сейчас: " + subgroupDisplay());
         }
         updateScheduleTabs();
@@ -6671,8 +6378,7 @@ public class MainActivity extends Activity {
 
     private void applyThemeToViews() {
         applyPalette();
-        getWindow().setStatusBarColor(headerStart);
-        getWindow().setNavigationBarColor(background);
+        updatePanelAccessibility();
         if (appFrame != null) appFrame.setBackgroundColor(background);
         if (rootLayout != null) rootLayout.setBackgroundColor(background);
         if (headerLayout != null) headerLayout.setBackground(headerBackground());
@@ -6702,13 +6408,11 @@ public class MainActivity extends Activity {
         if (teachersPanelOpen && !teacherScheduleOpen) refreshTeachersPanelContent(teacherSearchQuery);
     }
 
-    private int getStatusBarHeight() {
-        int result = 0;
-        int resourceId = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        if (resourceId > 0) {
-            result = getResources().getDimensionPixelSize(resourceId);
-        }
-        return result;
+    private void updateSystemBars(boolean schedule) {
+        if (schedule) statusBar.setBackground(headerBackground());
+        else statusBar.setBackgroundColor(background);
+        SystemBars.apply(getWindow(), schedule ? headerStart : background, background,
+                !schedule && !darkMode, !darkMode);
     }
 
     private void setupWebView() {
@@ -6784,6 +6488,7 @@ public class MainActivity extends Activity {
             if (currentResult == null) showGroupWeekHeading();
         }
         setLoading(true);
+        statusView.setContentDescription(null);
         statusView.setText(otherWeek ? "Загружаю неделю…" : "Проверяю расписание…");
         if (currentResult == null) summaryView.setText("");
         try {
@@ -7187,8 +6892,8 @@ public class MainActivity extends Activity {
                 true, groupDisplayedWeek);
         if (!saved.text.isEmpty()) {
             showSchedule(parseSchedule(saved.date, saved.text));
-            statusView.setText(saved.updated.isEmpty() ? "Сохранённое расписание" : "Сохранено " + saved.updated);
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            statusView.setText(saved.updated.isEmpty() ? "Из памяти телефона" : "Сохранено " + saved.updated);
+            statusView.setContentDescription(message + " " + statusView.getText());
         } else {
             listLayout.removeAllViews();
             summaryView.setText("");
@@ -7208,112 +6913,118 @@ public class MainActivity extends Activity {
     }
 
 
-private void addDayBlock(DaySchedule day, List<String> pairs) {
-    LinearLayout dayCard = new LinearLayout(this);
-    dayCard.setOrientation(LinearLayout.VERTICAL);
-    dayCard.setPadding(dp(10), dp(10), dp(10), dp(8));
-    dayCard.setBackground(cardBackground(day.isToday ? (darkMode ? greenSoft : greenSoft) : cardSurface));
-    dayCard.setElevation(dp(1));
-
-    LinearLayout header = new LinearLayout(this);
-    header.setOrientation(LinearLayout.HORIZONTAL);
-    header.setGravity(Gravity.CENTER_VERTICAL);
-    header.setPadding(dp(10), dp(6), dp(10), dp(6));
-    header.setBackground(pillBackground(day.isToday ? greenSoft : (darkMode ? cardSurface : cardSurface), day.isToday ? green : border));
-    dayCard.addView(header);
-
-    LinearLayout dayTextBox = new LinearLayout(this);
-    dayTextBox.setOrientation(LinearLayout.VERTICAL);
-    header.addView(dayTextBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
-    TextView dayTitle = new TextView(this);
-    String label = day.dayName;
-    if (day.isToday) label += " • сегодня";
-    dayTitle.setText(label);
-    dayTitle.setTextColor(day.isToday ? greenDark : textMain);
-    dayTitle.setTextSize(16);
-    dayTitle.setTypeface(Typeface.DEFAULT_BOLD);
-    dayTextBox.addView(dayTitle);
-
-    TextView dayDate = new TextView(this);
-    dayDate.setText(day.displayDate);
-    dayDate.setTextColor(textMuted);
-    dayDate.setTextSize(12);
-    dayTextBox.addView(dayDate);
-
-    TextView countView = new TextView(this);
-    countView.setText(pairCountText(pairs.size()));
-    countView.setTextColor(day.isToday ? Color.WHITE : greenDark);
-    countView.setTextSize(13);
-    countView.setTypeface(Typeface.DEFAULT_BOLD);
-    countView.setGravity(Gravity.CENTER);
-    countView.setPadding(dp(10), dp(5), dp(10), dp(5));
-    countView.setBackground(pillBackground(day.isToday ? green : greenSoft, day.isToday ? green : border));
-    header.addView(countView);
-
-    for (String pair : pairs) {
-        addWeekPairRow(dayCard, pair, day);
+    private void addDayBlock(DaySchedule day, List<String> pairs) {
+        LinearLayout dayCard = scheduleDay(day, pairs.size());
+        for (String pair : pairs) addWeekLesson(dayCard, pair, day, false);
+        listLayout.addView(dayCard, dayMargins());
     }
 
-    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-    params.setMargins(0, 0, 0, dp(10));
-    listLayout.addView(dayCard, params);
-}
+    private LinearLayout.LayoutParams dayMargins() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(12);
+        return params;
+    }
 
-private void addWeekPairRow(LinearLayout parent, String pairText, DaySchedule day) {
-    ParsedPair parsed = parsePairCard(pairText);
-    boolean currentPair = day.isToday && isCurrentPair(parsed);
+    private TextView scheduleText(String label, int size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(label);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
+        return view;
+    }
 
-    LinearLayout row = new LinearLayout(this);
-    row.setOrientation(LinearLayout.VERTICAL);
-    row.setPadding(dp(10), dp(8), dp(10), dp(8));
-    row.setBackground(locationBackground(
-            currentPair ? (darkMode ? greenSoft : greenSoft) : (darkMode ? cardSurface : cardSurface),
-            currentPair ? green : border));
+    private LinearLayout scheduleDay(DaySchedule day, int count) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setBackground(cardBackground(cardSurface));
+        block.setPadding(dp(4), dp(4), dp(4), dp(4));
 
-    LinearLayout top = new LinearLayout(this);
-    top.setOrientation(LinearLayout.HORIZONTAL);
-    top.setGravity(Gravity.CENTER_VERTICAL);
-    row.addView(top);
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setPadding(dp(8), dp(6), dp(8), dp(8));
+        block.addView(heading);
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        heading.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView title = scheduleText(day.dayName, 16, day.isToday ? greenDark : textMain, true);
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+        labels.addView(title);
+        labels.addView(scheduleText((day.isToday ? "Сегодня · " : "") + day.displayDate, 12, textMuted, false));
+        TextView countView = scheduleText(pairCountText(count), 13, textMuted, false);
+        countView.setPadding(dp(8), 0, 0, 0);
+        heading.addView(countView);
+        return block;
+    }
 
-    TextView pairChip = new TextView(this);
-    pairChip.setText(currentPair ? parsed.pairName.replace(" пара", "") + " • сейчас" : parsed.pairName.replace(" пара", ""));
-    pairChip.setTextColor(currentPair ? Color.WHITE : greenDark);
-    pairChip.setTextSize(12);
-    pairChip.setTypeface(Typeface.DEFAULT_BOLD);
-    pairChip.setGravity(Gravity.CENTER);
-    pairChip.setPadding(dp(8), dp(3), dp(8), dp(3));
-    pairChip.setBackground(pillBackground(currentPair ? green : greenSoft, currentPair ? green : border));
-    top.addView(pairChip);
+    private void addDivider(LinearLayout parent, int inset) {
+        View line = new View(this);
+        line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        line.setBackgroundColor(border);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1) / 2));
+        params.setMargins(dp(inset), 0, dp(inset), 0);
+        parent.addView(line, params);
+    }
 
-    TextView lessonView = new TextView(this);
-    String lesson = extractLessonTitle(parsed);
-    lessonView.setText(lesson.isEmpty() ? "Пара" : lesson);
-    bindSubject(lessonView, lesson, day.displayDate, parsed.time, scheduleGroup);
-    lessonView.setTextColor(textMain);
-    lessonView.setTextSize(14);
-    lessonView.setTypeface(Typeface.DEFAULT_BOLD);
-    lessonView.setSingleLine(false);
-    LinearLayout.LayoutParams lessonParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-    lessonParams.setMargins(dp(8), 0, dp(8), 0);
-    top.addView(lessonView, lessonParams);
+    private void addWeekLesson(LinearLayout parent, String pairText, DaySchedule day, boolean teacherSchedule) {
+        ParsedPair parsed = parsePairCard(pairText);
+        boolean current = day.isToday && isCurrentPair(parsed);
+        addDivider(parent, 8);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(8), dp(8), dp(8), dp(4));
+        if (current) row.setBackground(buttonBackground(greenSoft, Color.TRANSPARENT));
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
 
-    TextView timeView = new TextView(this);
-    timeView.setText(parsed.time);
-    timeView.setTextColor(textMain);
-    timeView.setTextSize(13);
-    timeView.setTypeface(Typeface.DEFAULT_BOLD);
-    timeView.setGravity(Gravity.RIGHT);
-    top.addView(timeView);
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(top);
+        String number = parsed.pairName == null ? "" : parsed.pairName.replace(" пара", "");
+        TextView index = scheduleText(number, 13, current ? Color.WHITE : greenDark, true);
+        index.setGravity(Gravity.CENTER);
+        index.setMinWidth(dp(24));
+        index.setMinHeight(dp(24));
+        index.setPadding(dp(4), dp(2), dp(4), dp(2));
+        index.setBackground(buttonBackground(current ? green : greenSoft, Color.TRANSPARENT));
+        top.addView(index);
 
-    addGroupLessonLinks(row, parsed, true);
+        String name = teacherSchedule ? teacherSubject(parsed) : extractLessonTitle(parsed);
+        TextView subject = scheduleText(name.isEmpty() ? "Пара" : name, 14, textMain, true);
+        if (teacherSchedule) bindDirectorySubject(subject, parsed, day.displayDate);
+        else bindSubject(subject, name, day.displayDate, parsed.time, scheduleGroup);
 
-    LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-    rowParams.setMargins(0, dp(7), 0, 0);
-    parent.addView(row, rowParams);
-}
+        String hours = parsed.time == null ? "" : parsed.time.replace(" - ", "–");
+        TextView time = scheduleText(hours, 13, current ? greenDark : textMuted, true);
+        time.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        time.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        if (layout.stackLesson) {
+            if (current) {
+                TextView now = scheduleText("Сейчас", 12, greenDark, true);
+                now.setPadding(dp(8), 0, 0, 0);
+                top.addView(now);
+            }
+            top.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
+            subject.setPadding(0, dp(4), 0, dp(4));
+            row.addView(subject, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1);
+            titleParams.setMargins(dp(8), 0, dp(8), 0);
+            top.addView(subject, titleParams);
+            if (current) time.setText(hours + "\nСейчас");
+            top.addView(time);
+        }
+        if (teacherSchedule) {
+            addLessonGroupLinks(row, parsed);
+            String place = teacherPlace(parsed).replace("Аудитория/корпус:", "").replace("Аудитория:", "").trim();
+            if (!place.isEmpty()) {
+                TextView location = scheduleText(place, 13, greenDark, true);
+                location.setPadding(0, dp(4), 0, dp(4));
+                row.addView(location);
+            }
+        } else {
+            addGroupLessonLinks(row, parsed, true);
+        }
+    }
 
 private boolean isCurrentPair(ParsedPair parsed) {
     if (parsed == null || parsed.time == null) return false;
@@ -7422,6 +7133,15 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
     parent.addView(item, itemParams);
 }
 
+    private void openPegas(String url, String subject) {
+        Intent intent = new Intent(this, Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? PegasIsolatedActivity.class : PegasActivity.class);
+        intent.putExtra(PegasActivity.EXTRA_URL, PegasLinks.start(url));
+        intent.putExtra(PegasActivity.EXTRA_SUBJECT, subject);
+        intent.putExtra(PegasActivity.EXTRA_THEME, themeMode);
+        startActivity(intent);
+    }
+
     private void bindGradeSubject(TextView view, JSONObject row) {
         String date = row.optString("date", "").replace('/', '.');
         if (!date.matches("\\d{1,2}\\.\\d{1,2}\\.\\d{4}")) return;
@@ -7520,7 +7240,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
                     new LinearLayout.LayoutParams(0, -2, 1));
             TextView close = dialogAction("×", false, this::dismiss);
             close.setContentDescription("Закрыть карточку предмета");
-            close.setTextSize(22);
+            close.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 22);
             close.setPadding(0, 0, 0, 0);
             header.addView(close, new LinearLayout.LayoutParams(dp(46), dp(46)));
             content.addView(header);
@@ -7647,10 +7367,10 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         }
 
         private void addCourseButton(String id) {
-            String url = id.isEmpty() ? "https://pegas.bsuedu.ru/course/search.php?search=" + Uri.encode(SubjectSchedule.searchTitle(subject))
-                    : ScheduleDataHelper.COURSE_ADDRESS + id;
-            details.addView(dialogAction(id.isEmpty() ? "Найти в Пегасе  ↗" : "Открыть курс в Пегасе  ↗", true,
-                    () -> openUrl(url)), spaced(10));
+            String url = id.isEmpty() ? PegasLinks.SEARCH + "?search=" + Uri.encode(SubjectSchedule.searchTitle(subject))
+                    : PegasLinks.COURSE + id;
+            details.addView(dialogAction(id.isEmpty() ? "Найти в Пегасе  ›" : "Открыть курс в Пегасе  ›", true,
+                    () -> openPegas(url, subject)), spaced(10));
         }
 
         private void render() {
@@ -7766,7 +7486,8 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         teachers.setOrientation(LinearLayout.VERTICAL);
         LinearLayout rooms = new LinearLayout(this);
         rooms.setOrientation(LinearLayout.VERTICAL);
-        if (compactWeek) rooms.setGravity(Gravity.END);
+        boolean inline = compactWeek && !layout.stackLesson;
+        if (inline) rooms.setGravity(Gravity.END);
 
         for (String line : new LinkedHashSet<>(parsed.lines)) {
             String detail = prettifyLessonLine(line);
@@ -7787,7 +7508,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
                 Runnable open = () -> openAuditoriumFromLesson(place[0], place[1]);
                 if (compactWeek) {
                     TextView link = lessonLink(shortLabel, "Расписание аудитории. " + shortLabel, true, open);
-                    link.setMaxWidth(dp(126));
+                    if (inline) link.setMaxWidth(dp(120));
                     rooms.addView(link, new LinearLayout.LayoutParams(-2, -2));
                 } else {
                     addTodayRoomDetails(rooms, place[0], building, open);
@@ -7798,12 +7519,12 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         if (teachers.getChildCount() == 0 && rooms.getChildCount() == 0) return;
         LinearLayout details = new LinearLayout(this);
         details.setGravity(Gravity.CENTER_VERTICAL);
-        details.setOrientation(compactWeek ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        details.setOrientation(inline ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         LinearLayout.LayoutParams detailsParams = new LinearLayout.LayoutParams(-1, -2);
-        detailsParams.setMargins(0, dp(4), 0, 0);
+        detailsParams.setMargins(0, dp(2), 0, 0);
         card.addView(details, detailsParams);
 
-        if (compactWeek) {
+        if (inline) {
             details.addView(teachers, new LinearLayout.LayoutParams(0, -2, 1));
             LinearLayout.LayoutParams roomParams = new LinearLayout.LayoutParams(-2, -2);
             roomParams.setMarginStart(rooms.getChildCount() > 0 ? dp(6) : 0);
@@ -7823,7 +7544,6 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         if (!room.isEmpty()) {
             TextView link = lessonLink("Аудитория\n" + room, "Расписание аудитории " + room
                     + (building.isEmpty() ? "" : ", корпус " + building), true, open);
-            link.setMaxLines(3);
             row.addView(link, new LinearLayout.LayoutParams(0, -2, 1));
         }
         if (!building.isEmpty()) {
@@ -7843,18 +7563,15 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
 
     private TextView lessonLink(String label, String description, boolean chip, Runnable open) {
         TextView link = new TextView(this);
-        link.setText(open == null ? label : label + "  ›");
+        link.setText(open == null ? label : getString(R.string.subject_link, label));
         link.setContentDescription(description);
         link.setTextSize(chip ? 12 : 13);
         link.setTextColor(chip ? greenDark : textMuted);
         if (chip) link.setTypeface(Typeface.DEFAULT_BOLD);
         link.setGravity(Gravity.CENTER_VERTICAL);
-        link.setMinHeight(dp(29));
-        link.setMaxLines(2);
-        link.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        link.setMinHeight(dp(36));
         link.setPadding(chip ? dp(8) : 0, dp(4), dp(5), dp(4));
-        if (chip) link.setBackground(open == null ? pillBackground(cardSurface, border)
-                : pressSurface(greenSoft, border, greenDark));
+        if (chip && open != null) link.setBackground(pressSurface(greenSoft, Color.TRANSPARENT, greenDark));
         if (open != null) {
             link.setOnClickListener(v -> open.run());
             addPressAnimation(link);
@@ -9054,7 +8771,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
         auditoriumPanel.removeAllViews();
         auditoriumPanel.setBackgroundColor(background);
-        auditoriumPanel.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(14));
+        auditoriumPanel.setPadding(dp(14), dp(8), dp(14), dp(14));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -9065,7 +8782,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         TextView back = new TextView(this);
         back.setText("‹");
         back.setTextColor(textMain);
-        back.setTextSize(30);
+        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
         back.setGravity(Gravity.CENTER);
         back.setTypeface(Typeface.DEFAULT_BOLD);
         back.setBackground(pillBackground(greenSoft, border));
@@ -9073,7 +8790,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         top.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         TextView title = new TextView(this);
-        title.setText("Аудитории\nсначала корпус, потом аудитория");
+        title.setText("Аудитории");
         title.setTextColor(textMain);
         title.setTextSize(24);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -9082,15 +8799,9 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         titleParams.setMargins(dp(12), 0, 0, 0);
         top.addView(title, titleParams);
 
-        TextView hint = new TextView(this);
-        hint.setText("Теперь выбор разделён: отдельная кнопка для корпуса и отдельная кнопка для аудитории. Так меньше шанс открыть не то.");
-        hint.setTextColor(textMuted);
-        hint.setTextSize(13);
-        hint.setLineSpacing(dp(2), 1.0f);
-        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        hintParams.setMargins(0, dp(12), 0, 0);
-        auditoriumPanel.addView(hint, hintParams);
+        ScrollView choices = new ScrollView(this);
+        choices.setPadding(0, dp(12), 0, 0);
+        auditoriumPanel.addView(choices, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout controls = settingsCard();
         controls.setOrientation(LinearLayout.VERTICAL);
@@ -9128,10 +8839,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         statusParams.setMargins(0, dp(10), 0, 0);
         controls.addView(status, statusParams);
 
-        LinearLayout.LayoutParams controlsParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        controlsParams.setMargins(0, dp(12), 0, 0);
-        auditoriumPanel.addView(controls, controlsParams);
+        choices.addView(controls);
 
         buildingButton.setOnClickListener(v -> showAuditoriumBuildingPicker(
                 selectedBuilding, selectedRoom, selectedUrl, buildingButton, roomButton, openButton, status));
@@ -9215,24 +8923,15 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         String building = selectedBuilding[0] == null ? "" : selectedBuilding[0].trim();
         String room = selectedRoom[0] == null ? "" : selectedRoom[0].trim();
 
-        buildingButton.setText(building.isEmpty()
-                ? "Корпус\nне выбран"
-                : "Корпус\n" + formatBuildingValue(building));
-
-        roomButton.setText(room.isEmpty()
-                ? (building.isEmpty() ? "Аудитория\nсначала выбери корпус" : "Аудитория\nнажми, чтобы выбрать")
-                : "Аудитория\n" + room);
-
-        openButton.setAlpha((building.isEmpty() || room.isEmpty()) ? 0.55f : 1.0f);
-
+        buildingButton.setText(building.isEmpty() ? "Выбрать корпус" : "Корпус " + formatBuildingValue(building));
+        roomButton.setText(room.isEmpty() ? "Выбрать аудиторию" : "Аудитория " + room);
+        roomButton.setEnabled(!building.isEmpty());
+        roomButton.setAlpha(roomButton.isEnabled() ? 1f : .55f);
+        openButton.setEnabled(!building.isEmpty() && !room.isEmpty());
+        openButton.setAlpha(openButton.isEnabled() ? 1f : .55f);
         if (status != null) {
-            if (building.isEmpty()) {
-                status.setText("Шаг 1: выбери корпус.");
-            } else if (room.isEmpty()) {
-                status.setText("Шаг 2: выбери аудиторию из корпуса " + formatBuildingValue(building) + ". В списке используются свежие данные с сайта БелГУ.");
-            } else {
-                status.setText("Готово: " + formatBuildingValue(building) + ", аудитория " + room + ". Будет открыта точная ссылка из базы БелГУ.");
-            }
+            status.setVisibility(building.isEmpty() ? View.VISIBLE : View.GONE);
+            status.setText("Сначала выбери корпус, затем аудиторию.");
         }
     }
 
@@ -9320,7 +9019,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
         auditoriumPanel.removeAllViews();
         auditoriumPanel.setBackgroundColor(background);
-        auditoriumPanel.setPadding(dp(14), getStatusBarHeight() + dp(8), dp(14), dp(14));
+        auditoriumPanel.setPadding(dp(14), dp(8), dp(14), dp(14));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -9331,7 +9030,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         TextView back = new TextView(this);
         back.setText("‹");
         back.setTextColor(textMain);
-        back.setTextSize(30);
+        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
         back.setGravity(Gravity.CENTER);
         back.setTypeface(Typeface.DEFAULT_BOLD);
         back.setBackground(pillBackground(greenSoft, border));
@@ -9495,28 +9194,14 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
     }
 
     private void addAuditoriumScheduleDayBlock(LinearLayout content, DaySchedule day) {
-        LinearLayout dayCard = settingsCard();
-        dayCard.setOrientation(LinearLayout.VERTICAL);
-
-        TextView dayTitle = new TextView(this);
-        String title = day.displayDate + " • " + day.dayName;
-        if (day.isToday) title += " • сегодня";
-        dayTitle.setText(title);
-        dayTitle.setTextColor(day.isToday ? greenDark : textMain);
-        dayTitle.setTextSize(15);
-        dayTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        dayCard.addView(dayTitle);
-
+        LinearLayout dayCard = scheduleDay(day, day.pairs == null ? 0 : day.pairs.size());
         if (day.pairs != null) {
             for (String pair : day.pairs) {
+                addDivider(dayCard, 8);
                 addAuditoriumSchedulePairCard(dayCard, pair, day.displayDate);
             }
         }
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, 0, 0, dp(10));
-        content.addView(dayCard, params);
+        content.addView(dayCard, dayMargins());
     }
 
     private void addAuditoriumSchedulePairCard(LinearLayout parent, String pair, String date) {
@@ -9524,8 +9209,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(10), dp(9), dp(10), dp(9));
-        card.setBackground(locationBackground(cardSurface, border));
+        card.setPadding(dp(8), dp(8), dp(8), dp(8));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);

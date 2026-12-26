@@ -7,6 +7,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -40,6 +42,10 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
     public void onUpdate(Context context, AppWidgetManager manager, int[] appWidgetIds) {
         updateNextWidgets(context, manager, appWidgetIds);
         DailyUpdateReceiver.scheduleDailyUpdate(context);
+    }
+
+    @Override public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) {
+        updateNextWidgets(context, manager, new int[]{id});
     }
 
     @Override
@@ -105,18 +111,25 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
 
         for (int id : ids) {
             RemoteViews views;
+            Bundle options = manager.getAppWidgetOptions(id);
+            boolean narrow = type == WidgetType.COMPACT || type == WidgetType.TIME;
+            int width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH);
+            int height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT);
+            WidgetLayout layout = new WidgetLayout(width > 0 ? width : (narrow ? 110 : 250),
+                    height > 0 ? height : (type == WidgetType.TODAY ? 180 : type == WidgetType.COMPACT ? 60 : 110),
+                    context.getResources().getConfiguration().fontScale);
 
             if (type == WidgetType.COMPACT) {
                 views = buildCompactWidget(context, pair, theme);
             } else if (type == WidgetType.TODAY) {
-                views = buildTodayWidget(context, pair, preview, theme,
-                        manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180));
+                views = buildTodayWidget(context, pair, preview, theme, layout);
             } else if (type == WidgetType.TIME) {
                 views = buildTimeWidget(context, pair, theme);
             } else {
                 views = buildNextWidget(context, pair, theme);
             }
             if (type != WidgetType.TODAY) {
+                fitPairWidget(views, pair, layout, type);
                 views.setContentDescription(R.id.widget_status, preview == null ? pair.status : preview.description());
             }
 
@@ -142,6 +155,36 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
             manager.updateAppWidget(id, views);
         }
     }
+    private static void fitPairWidget(RemoteViews views, ScheduleDataHelper.WidgetPair pair,
+                                      WidgetLayout layout, WidgetType type) {
+        boolean compact = type == WidgetType.COMPACT;
+        boolean detailed = type == WidgetType.NEXT;
+        boolean small = layout.height < (compact ? 78 : 134);
+        String time = safe(pair.time).replace(" - ", "–");
+        views.setTextViewText(R.id.widget_status, layout.status(safe(pair.status), detailed));
+        views.setTextViewText(R.id.widget_time, time);
+        int unit = TypedValue.COMPLEX_UNIT_DIP;
+        // The circular arrow is an icon inside a fixed-size button.
+        views.setTextViewTextSize(R.id.widget_refresh, unit, compact ? 14 : 16);
+        views.setTextViewTextSize(R.id.widget_status, unit, layout.size(compact ? 10 : 11, layout.width < 160 ? 10 : 13));
+        float clockSize = layout.timeSize(compact ? 20 : detailed ? 22 : 28,
+                compact ? (small ? 13 : 20) : (small ? 19 : 28));
+        if (!time.contains(":")) clockSize = Math.min(clockSize, layout.width < 160 ? 11 : 17);
+        views.setTextViewTextSize(R.id.widget_time, unit, clockSize);
+        views.setTextViewTextSize(R.id.widget_lesson, unit, layout.size(detailed ? 15 : 12,
+                compact ? (small ? 10 : 14) : (small ? 14 : 17)));
+        if (!compact) {
+            views.setTextViewTextSize(R.id.widget_place, unit, layout.size(12, small ? 12 : 14));
+            views.setViewVisibility(R.id.widget_place, safe(pair.place).isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        if (detailed) {
+            views.setTextViewTextSize(R.id.widget_title, unit, layout.size(14, layout.width < 300 ? 13 : 16));
+            views.setInt(R.id.widget_lesson, "setMaxLines", layout.height >= 150 ? 2 : 1);
+            views.setViewVisibility(R.id.widget_updated, layout.height >= 125 ? View.VISIBLE : View.GONE);
+            views.setTextViewTextSize(R.id.widget_updated, unit, layout.size(10, 12));
+        }
+    }
+
     private static RemoteViews buildNextWidget(Context context, ScheduleDataHelper.WidgetPair pair, WidgetTheme theme) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_next_pair);
         theme.applyBase(views);
@@ -155,8 +198,6 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
 
         boolean showSubgroup = ScheduleDataHelper.SUBGROUP_ALL.equals(ScheduleDataHelper.subgroup(context));
 
-        views.setTextViewText(R.id.widget_status, safe(pair.status));
-        views.setTextViewText(R.id.widget_time, safe(pair.time));
         views.setTextViewText(R.id.widget_lesson, widgetLessonFromText(pair.lesson, showSubgroup));
         views.setTextViewText(R.id.widget_place, formatWidgetPlace(pair.place));
         views.setTextViewText(R.id.widget_updated, safe(pair.updated));
@@ -172,8 +213,6 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
 
         boolean showSubgroup = ScheduleDataHelper.SUBGROUP_ALL.equals(ScheduleDataHelper.subgroup(context));
 
-        views.setTextViewText(R.id.widget_status, safe(pair.status));
-        views.setTextViewText(R.id.widget_time, safe(pair.time));
         views.setTextViewText(R.id.widget_lesson, widgetLessonFromText(pair.lesson, showSubgroup));
         return views;
     }
@@ -188,14 +227,12 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
 
         boolean showSubgroup = ScheduleDataHelper.SUBGROUP_ALL.equals(ScheduleDataHelper.subgroup(context));
 
-        views.setTextViewText(R.id.widget_status, safe(pair.status));
-        views.setTextViewText(R.id.widget_time, safe(pair.time));
         views.setTextViewText(R.id.widget_lesson, oneLine(widgetLessonFromText(pair.lesson, showSubgroup)));
         views.setTextViewText(R.id.widget_place, formatWidgetPlace(pair.place));
         return views;
     }
     private static RemoteViews buildTodayWidget(Context context, ScheduleDataHelper.WidgetPair pair,
-                                                WidgetPreview preview, WidgetTheme theme, int height) {
+                                                WidgetPreview preview, WidgetTheme theme, WidgetLayout layout) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_today_schedule);
         theme.applyBase(views);
         theme.text(views, R.id.widget_today_title, theme.main);
@@ -211,18 +248,22 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
                 : preview == null ? ScheduleDataHelper.todayString() : preview.weekStart);
 
         List<String> pairs = preview == null ? todayPairs(context, day) : preview.pairs;
-        int visible = Math.min(pairs.size(), Math.max(1, (height - 59) / 30));
+        int visible = Math.min(pairs.size(), layout.rows());
+        views.setTextViewTextSize(R.id.widget_refresh, TypedValue.COMPLEX_UNIT_DIP, 15);
+        views.setTextViewTextSize(R.id.widget_today_title, TypedValue.COMPLEX_UNIT_DIP, layout.size(15, 16));
+        views.setTextViewTextSize(R.id.widget_today_date, TypedValue.COMPLEX_UNIT_DIP, layout.size(10, 12));
+        views.setTextViewTextSize(R.id.widget_updated, TypedValue.COMPLEX_UNIT_DIP, layout.size(9, 11));
         boolean showSubgroup = ScheduleDataHelper.SUBGROUP_ALL.equals(ScheduleDataHelper.subgroup(context));
         for (int i = 0; i < visible; i++) {
             ScheduleDataHelper.PairInfo info = ScheduleDataHelper.parsePair(pairs.get(i));
-            String main = safe(info.time) + "  •  " + widgetLessonFromText(info.lesson, showSubgroup);
+            String main = safe(info.time).replace(" - ", "–") + "  ·  " + widgetLessonFromText(info.lesson, showSubgroup);
             views.addView(R.id.widget_pairs_container,
-                    todayRow(context, theme, main, fiveMinuteBreak(info), formatWidgetPlace(info.place)));
+                    todayRow(context, theme, layout, main, fiveMinuteBreak(info), formatWidgetPlace(info.place)));
         }
 
         if (pairs.isEmpty()) {
             views.addView(R.id.widget_pairs_container,
-                    todayRow(context, theme, preview == null ? "Пар на сегодня не найдено"
+                    todayRow(context, theme, layout, preview == null ? "Пар на сегодня не найдено"
                             : preview.emptyMessage(), "", ""));
         }
 
@@ -233,12 +274,16 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         return views;
     }
 
-    private static RemoteViews todayRow(Context context, WidgetTheme theme, String title, String breakTime, String place) {
+    private static RemoteViews todayRow(Context context, WidgetTheme theme, WidgetLayout layout,
+                                        String title, String breakTime, String place) {
         RemoteViews row = new RemoteViews(context.getPackageName(), R.layout.widget_today_row);
         theme.lineBox(row, R.id.widget_today_row);
         theme.text(row, R.id.widget_today_row_title, theme.main);
-        theme.badge(row, R.id.widget_today_row_break);
+        theme.text(row, R.id.widget_today_row_break, theme.sub);
         theme.text(row, R.id.widget_today_row_place, theme.sub);
+        row.setTextViewTextSize(R.id.widget_today_row_title, TypedValue.COMPLEX_UNIT_DIP, layout.size(11, 14));
+        row.setTextViewTextSize(R.id.widget_today_row_break, TypedValue.COMPLEX_UNIT_DIP, layout.size(9, 11));
+        row.setTextViewTextSize(R.id.widget_today_row_place, TypedValue.COMPLEX_UNIT_DIP, layout.size(9, 12));
         row.setTextViewText(R.id.widget_today_row_title, title);
         row.setTextViewText(R.id.widget_today_row_break, breakTime.isEmpty() ? "" : "5 мин: " + breakTime);
         row.setViewVisibility(R.id.widget_today_row_break, breakTime.isEmpty() ? View.GONE : View.VISIBLE);
@@ -436,14 +481,7 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
             return "";
         }
 
-        switch (number) {
-            case 1: return "9:15–9:20";
-            case 2: return "11:00–11:05";
-            case 3: return "13:05–13:10";
-            case 4: return "14:50–14:55";
-            case 5: return "16:35–16:40";
-            default: return "";
-        }
+        return WidgetLayout.breakTime(number, info.start, info.end);
     }
 
     private static String safe(String value) {

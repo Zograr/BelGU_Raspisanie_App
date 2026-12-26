@@ -4,7 +4,11 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="14dp"
+    android:gravity="center_vertical"
+    android:paddingStart="12dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp"
     android:background="@drawable/widget_bg">
 
     <LinearLayout
@@ -14,6 +18,7 @@
         android:orientation="horizontal">
 
         <TextView
+            style="@style/WidgetLine"
             android:id="@+id/widget_title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -24,25 +29,28 @@
             android:textStyle="bold" />
 
         <TextView
+            style="@style/WidgetLine"
             android:id="@+id/widget_status"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/widget_badge"
-            android:paddingLeft="10dp"
-            android:paddingTop="4dp"
-            android:paddingRight="10dp"
-            android:paddingBottom="4dp"
+            android:paddingStart="6dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="2dp"
             android:text="Загрузка"
             android:textColor="#DFFFE7"
             android:textSize="11sp"
             android:textStyle="bold" />
         <TextView
+            style="@style/WidgetLine"
             android:id="@+id/widget_refresh"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginLeft="6dp"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
             android:background="@drawable/widget_badge"
             android:gravity="center"
+            android:contentDescription="Обновить расписание"
             android:text="↻"
             android:textColor="#FFFFFF"
             android:textSize="16sp"
@@ -50,41 +58,45 @@
     </LinearLayout>
 
     <TextView
+        style="@style/WidgetLine"
         android:id="@+id/widget_time"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="9dp"
+        android:layout_marginTop="2dp"
         android:text="--:--"
         android:textColor="#FFFFFF"
-        android:textSize="22sp"
+        android:textSize="19sp"
         android:textStyle="bold" />
 
     <TextView
+        style="@style/WidgetLine"
         android:id="@+id/widget_lesson"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:maxLines="2"
+        android:layout_marginTop="2dp"
+
         android:text="Расписание не найдено"
         android:textColor="#FFFFFF"
         android:textSize="15sp"
         android:textStyle="bold" />
 
     <TextView
+        style="@style/WidgetLine"
         android:id="@+id/widget_place"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:maxLines="1"
+        android:layout_marginTop="2dp"
+
         android:text="Открой приложение"
         android:textColor="#D9F7DE"
         android:textSize="12sp" />
 
     <TextView
+        style="@style/WidgetLine"
         android:id="@+id/widget_updated"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="7dp"
+        android:layout_marginTop="2dp"
         android:gravity="end"
         android:text="автообновление 7:00"
         android:textColor="#B7E8C7"

@@ -1,0 +1,116 @@
+/* Only applied to top-level pages on pegas.bsuedu.ru. Leave course media,
+   completion icons and the text editor's own contents intact. */
+:root {
+  color-scheme: var(--app-scheme);
+  --bs-body-color: var(--app-text);
+  --bs-body-bg: var(--app-bg);
+  --bs-secondary-color: var(--app-muted);
+  --bs-secondary-bg: var(--app-soft);
+  --bs-tertiary-bg: var(--app-panel);
+  --bs-border-color: var(--app-border);
+  --bs-link-color: var(--app-link);
+  --bs-link-hover-color: var(--app-link);
+  --primary: var(--app-primary);
+}
+html, body, #page-wrapper, #page, #topofscroll, #page-content, #region-main, #page-header,
+#page.drawers .main-inner, #page.drawers .main-inner .main-inner-wrapper,
+.pagelayout-login #page, .login-wrapper, .dashboard-card-deck, .course-content,
+.course-content .section, .activity-item, .block_myoverview, .block_myoverview .content,
+.path-mod .activity-header, .secondary-navigation, .secondary-navigation .navigation {
+  background-color: var(--app-bg) !important;
+  color: var(--app-text) !important;
+  border-color: var(--app-border) !important;
+}
+body {
+  font-family: system-ui, sans-serif !important;
+  -webkit-tap-highlight-color: transparent;
+  accent-color: var(--app-primary);
+}
+body.pagelayout-login, .pagelayout-login #page, .login-wrapper {
+  background-image: none !important;
+}
+.pagelayout-login .login-container { max-width: 100%; padding: 18px !important; }
+.navbar, .navbar.fixed-top, .navbar.bg-white, .drawer, .drawerheader, .drawercontent,
+.nav, .nav-tabs, .breadcrumb, .card, .card-body, .card-header, .card-footer,
+.coursebox, .coursebox.even, .coursebox.odd, .list-group-item, .dashboard-card,
+.login-container, .loginform, .activity-information, .dropdown-menu, .dropdown-item,
+.modal-content, .popover, .popover-body, .popover-header, .page-link, #page-footer,
+.bg-white, .bg-light, .bg-body, .bg-body-secondary, .bg-body-tertiary, .que .formulation,
+.generaltable, .generaltable td, .generaltable th, .table, .table td, .table th, .well,
+.moodle-dialogue-base .moodle-dialogue-wrap, .moodle-dialogue-hd, .moodle-dialogue-bd,
+.message-app, .message-app .view-overview, .courseindex .courseindex-item {
+  color: var(--app-text) !important;
+  background-color: var(--app-panel) !important;
+  border-color: var(--app-border) !important;
+  box-shadow: none !important;
+}
+.coursebox, .dashboard-card, .login-container, .popover, .modal-content, .dropdown-menu,
+.course-content .activity-item, .block.card, .que .formulation, .activity-information {
+  border: 1px solid var(--app-border) !important;
+  border-radius: 16px !important;
+}
+.coursebox { padding: 15px !important; margin-bottom: 12px !important; }
+.coursebox .coursename, .dashboard-card .coursename { overflow-wrap: anywhere; }
+.dashboard-card .dashboard-card-img { border-radius: 15px 15px 0 0; background-color: var(--app-soft); }
+.dashboard-card .dashboard-card-img .course-category {
+  background-color: var(--app-primary) !important;
+  color: #fff !important;
+}
+.card-body, .card-header, .card-footer { border-radius: inherit; }
+h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6, label, .text-dark, .text-body,
+.navbar-light .navbar-brand, .navbar-light .navbar-nav .nav-link, .course-description,
+.nav-link, .usertext, .courseindex-link, .courseindex-chevron, .login-heading {
+  color: var(--app-text) !important;
+}
+.text-muted, .text-secondary, .text-body-secondary, .small, small, .categoryname,
+.login-instructions, .form-text, .course-summary, .dimmed, .dimmed_text,
+.activity-item .resourcelinkdetails, .activity-item .contentafterlink {
+  color: var(--app-muted) !important;
+}
+hr, .border, .border-top, .border-bottom, .border-left, .border-right,
+.modal-header, .modal-footer, .dropdown-divider, .course-section, .divider {
+  border-color: var(--app-border) !important;
+}
+a:not(.btn):not(.dropdown-item):not(.nav-link), .btn-link, .text-primary,
+.courseindex .courseindex-item .courseindex-link, .btn-close, button.close {
+  color: var(--app-link) !important;
+}
+.form-control, .custom-select, .form-select, textarea,
+input[type=text], input[type=search], input[type=email], input[type=password], select {
+  background-color: var(--app-panel) !important;
+  color: var(--app-text) !important;
+  border: 1px solid var(--app-border) !important;
+  border-radius: 12px !important;
+  caret-color: var(--app-link);
+}
+input::placeholder, textarea::placeholder { color: var(--app-muted) !important; opacity: 1; }
+.form-control:focus, input:focus, textarea:focus, select:focus, .btn:focus-visible {
+  outline: 2px solid var(--app-link) !important;
+  outline-offset: 1px;
+  box-shadow: none !important;
+}
+.btn:not(.btn-link) { border-radius: 12px !important; font-weight: 600; }
+.btn-primary, .btn-primary:hover, .btn-primary:active, .btn-primary:focus, .bg-primary,
+.page-item.active .page-link, .progress-bar, .badge-primary, .btn-primary .icon {
+  background-color: var(--app-primary) !important;
+  border-color: var(--app-primary) !important;
+  color: #fff !important;
+}
+.btn-secondary, .btn-outline-secondary, .btn-outline-primary, .nav-link.active, .dropdown-item:hover,
+.dropdown-item:focus, .list-group-item.active, .courseindex .courseindex-item.pageitem,
+.courseindex .courseindex-item:hover, .alert-info, .alert-secondary, .bg-secondary,
+.badge-secondary, .progress, .activity-navigation, .input-group-text, .yui3-button {
+  background-color: var(--app-soft) !important;
+  border-color: var(--app-border) !important;
+  color: var(--app-link) !important;
+}
+.navbar .navbar-toggler { color: var(--app-link) !important; border-color: var(--app-border) !important; }
+.navbar .navbar-toggler-icon, .btn-close { filter: var(--app-icon-filter); }
+@media (max-width: 600px) {
+  #page.drawers .main-inner { padding: 12px !important; margin-top: 6px !important; }
+  .course-content .activity-item { padding: 12px !important; margin-bottom: 8px; }
+  h1, .h1 { font-size: 1.4rem; overflow-wrap: anywhere; }
+  h2, .h2 { font-size: 1.2rem; overflow-wrap: anywhere; }
+  .form-control, .form-select, .login-form .btn { min-height: 44px; }
+  .generaltable { display: block; overflow-x: auto; }
+}
