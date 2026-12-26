@@ -59,8 +59,19 @@ class ScheduleDataHelper {
     private static final Pattern DAY_HEADER = Pattern.compile(
             "(?iu)^(\\d{2}\\.\\d{2}\\.\\d{4}\\s+(?:Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье))(?:\\s*\\(сегодня\\))?");
     private static final Pattern PAIR_HEADING = Pattern.compile("(?iu)^\\d{1,2}\\s*пара$");
-    private static final Pattern PAIR_TIME = Pattern.compile("^\\d{1,2}:\\d{2}\\s*-\\s*\\d{1,2}:\\d{2}$");
+    private static final String CLOCK = "([01]?\\d|2[0-3]):([0-5]\\d)";
+    private static final String RANGE = CLOCK + "\\s*-\\s*" + CLOCK;
+    private static final Pattern PAIR_TIME = Pattern.compile(RANGE);
+    private static final Pattern PAIR_START = Pattern.compile(
+            "(?iu)(?<!\\d)(\\d{1,2}\\s*пара)\\s+(" + RANGE + ")(?!\\d)");
+    private static final String DAY_LABEL = "([0-9]{2}\\.[0-9]{2}\\.[0-9]{4})[\\s\\u00a0\\u202f]+"
+            + "(Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье)";
+    private static final Pattern DAY_START = Pattern.compile("(?iu)" + DAY_LABEL);
+    private static final Pattern JOINED_DAY = Pattern.compile("(?iu)(?<!\\n)(?=" + DAY_LABEL + ")");
     private static final Pattern NO_LESSONS = Pattern.compile("(?imu)^Нет занятий[.!]?$");
+    private static final Pattern WEEK_KEY = Pattern.compile("[0-9]{16}");
+    private static final Pattern GROUP_LINK = Pattern.compile("(?i)<a\\b[^>]*\\bhref\\s*=\\s*['\"][^'\"]*\\?group=([0-9]{4,12})['\"]");
+    private static final Pattern EMPTY_TABLE = Pattern.compile("(?iu)>\\s*Нет\\s+занятий[.!]?\\s*<");
 
     static String group(Context context) {
         return prefs(context).getString(KEY_GROUP, DEFAULT_GROUP);
@@ -78,56 +89,48 @@ class ScheduleDataHelper {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    static WidgetPair nearestPair(Context context) {
-        String group = group(context);
-        CachedSchedule saved = scheduleCache(context, group, true, currentWeekKey());
-        String cached = saved.text;
-        String updated = saved.updated;
 
-        if (cached.trim().isEmpty()) {
-            return new WidgetPair("Нет данных", "Открой приложение", "Расписание ещё не загружено", "Группа " + group, autoUpdateText(context));
-        }
+    static WidgetPair widgetPair(List<String> pairs, int now, String updated) {
+        List<PairInfo> parsed = new ArrayList<>(pairs.size());
+        for (String pair : pairs) parsed.add(parsePair(pair));
+        return widgetPairFromParsed(parsed, now, updated);
+    }
 
-        List<DaySchedule> days = splitDays(cleanupSection(cached));
-        DaySchedule today = findToday(days);
-        if (today == null && days.isEmpty()) {
-            today = new DaySchedule(todayString(), "Сегодня", cached, splitPairs(cached), true);
-        }
-
-        if (today == null) {
-            return new WidgetPair("Сегодня", "Пар не найдено", "В расписании нет сегодняшнего дня", "Группа " + group, updatedText(updated));
-        }
-
-        List<String> pairs = filterPairsForSubgroup(today.pairs, subgroup(context));
-        if (pairs.isEmpty()) {
-            return new WidgetPair("Сегодня", "Пар нет", "Для выбранной подгруппы пар нет", "Группа " + group, updatedText(updated));
-        }
-
-        int now = minutesNow();
+    static WidgetPair widgetPairFromParsed(List<PairInfo> pairs, int now, String updated) {
         PairInfo firstFuture = null;
         PairInfo current = null;
-        for (String pair : pairs) {
-            PairInfo info = parsePair(pair);
+        PairInfo last = null;
+        for (PairInfo info : pairs) {
             if (!info.hasTime()) continue;
-
-            if (now >= info.start && now <= info.end) {
+            if (isInProgress(info.start, info.end, now)) {
                 current = info;
                 break;
             }
-
-            if (info.start > now && firstFuture == null) {
-                firstFuture = info;
-            }
+            if (info.start > now && (firstFuture == null || info.start < firstFuture.start)) firstFuture = info;
+            if (last == null || info.end > last.end) last = info;
         }
-
         PairInfo chosen = current != null ? current : firstFuture;
         if (chosen == null) {
-            PairInfo last = parsePair(pairs.get(pairs.size() - 1));
+            if (last == null) return new WidgetPair("Нет данных", "Нет времени", "Обнови расписание", "", updatedText(updated));
             return new WidgetPair("Пары закончились", last.time, last.lesson, last.place, updatedText(updated));
         }
-
         String status = current != null ? "Сейчас идёт" : "Следующая пара";
         return new WidgetPair(status, chosen.time, chosen.lesson, chosen.place, updatedText(updated));
+    }
+
+    // A pair ends at its published end time. Adjacent pairs cannot both be active.
+    static boolean isInProgress(int start, int end, int now) {
+        if (start < 0 || end < 0 || start == end) return false;
+        return end < start ? now >= start || now < end : now >= start && now < end;
+    }
+
+    static int[] lessonTime(String time) {
+        if (time == null) return null;
+        Matcher match = PAIR_TIME.matcher(normalizeSpacing(time).trim());
+        if (!match.matches()) return null;
+        int start = Integer.parseInt(match.group(1)) * 60 + Integer.parseInt(match.group(2));
+        int end = Integer.parseInt(match.group(3)) * 60 + Integer.parseInt(match.group(4));
+        return start == end ? null : new int[]{start, end};
     }
 
     static String fetchScheduleText(String group) throws IOException {
@@ -180,6 +183,18 @@ class ScheduleDataHelper {
         return weekKey(Calendar.getInstance(), false);
     }
 
+    static String shiftWeek(String week, int offset) {
+        Calendar monday = Calendar.getInstance();
+        if (week != null && WEEK_KEY.matcher(week).matches()) {
+            Calendar candidate = (Calendar) monday.clone();
+            candidate.set(Integer.parseInt(week.substring(4, 8)), Integer.parseInt(week.substring(2, 4)) - 1,
+                    Integer.parseInt(week.substring(0, 2)));
+            if (week.equals(weekKey(candidate, false))) monday = candidate;
+        }
+        monday.add(Calendar.DATE, offset * 7);
+        return weekKey(monday, false);
+    }
+
     static String nextWeekKey(Calendar date) {
         Calendar next = (Calendar) date.clone();
         next.add(Calendar.DATE, 7);
@@ -196,23 +211,48 @@ class ScheduleDataHelper {
     }
 
     static boolean matchesWeek(String text, String week) {
-        return text != null && matchesWeek(splitDays(text), week);
+        if (text == null || text.isEmpty() || week == null || !WEEK_KEY.matcher(week).matches()) return false;
+        // A cache lookup only needs the dates. Don't parse and format every lesson here.
+        String start = sortableDate(weekDate(week, 0));
+        String end = sortableDate(weekDate(week, 8));
+        Matcher header = DAY_START.matcher(text);
+        if (!header.find()) return false;
+        do {
+            if (!dateInRange(header.group(1), start, end)) return false;
+        } while (header.find());
+        return true;
     }
 
-    private static boolean matchesWeek(List<DaySchedule> days, String week) {
-        if (days.isEmpty()) return false;
+    static boolean matchesWeek(List<DaySchedule> days, String week) {
+        if (days.isEmpty() || week == null || !WEEK_KEY.matcher(week).matches()) return false;
         String start = sortableDate(weekDate(week, 0));
         String end = sortableDate(weekDate(week, 8));
         for (DaySchedule day : days) {
-            String sortable = sortableDate(day.displayDate);
-            if (sortable.compareTo(start) < 0 || sortable.compareTo(end) > 0) return false;
+            if (!dateInRange(day.displayDate, start, end)) return false;
         }
         return true;
     }
 
+    private static boolean dateInRange(String date, String start, String end) {
+        String value = sortableDate(date);
+        if (value.compareTo(start) < 0 || value.compareTo(end) > 0) return false;
+        int day = Integer.parseInt(date.substring(0, 2));
+        int month = Integer.parseInt(date.substring(3, 5));
+        if (day < 1 || month < 1 || month > 12) return false;
+        if (month == 2) {
+            int year = Integer.parseInt(date.substring(6, 10));
+            boolean leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+            return day <= (leap ? 29 : 28);
+        }
+        return day <= (month == 4 || month == 6 || month == 9 || month == 11 ? 30 : 31);
+    }
+
     static boolean shouldPreviewNextWeek(String currentWeekText, Calendar date, String subgroup) {
         String text = cleanupSection(currentWeekText);
-        List<DaySchedule> days = splitDays(text);
+        return shouldPreviewNextWeek(text, splitDays(text), date, subgroup);
+    }
+
+    static boolean shouldPreviewNextWeek(String text, List<DaySchedule> days, Calendar date, String subgroup) {
         if (!matchesWeek(days, weekKey(date, false))) return false;
 
         SimpleDateFormat format = new SimpleDateFormat("yyyyMMdd", Locale.ROOT);
@@ -220,7 +260,11 @@ class ScheduleDataHelper {
         String today = format.format(date.getTime());
         boolean hasKnownSchedule = NO_LESSONS.matcher(text).find();
         for (DaySchedule day : days) {
-            if (day.pairs.isEmpty()) continue;
+            if (day.pairs.isEmpty()) {
+                if (sortableDate(day.displayDate).compareTo(today) >= 0
+                        && !NO_LESSONS.matcher(day.fullText).find()) return false;
+                continue;
+            }
             hasKnownSchedule = true;
             if (sortableDate(day.displayDate).compareTo(today) >= 0
                     && !filterPairsForSubgroup(day.pairs, subgroup).isEmpty()) {
@@ -242,13 +286,13 @@ class ScheduleDataHelper {
         if (matchesWeek(legacyText, week)) return new CachedSchedule(oldDate, legacyText, oldUpdated);
 
         String savedText = prefs.getString(cacheKey(KEY_TEXT + "_" + week, group), "");
-        if (!savedText.isEmpty()) {
+        if (matchesWeek(savedText, week)) {
             return new CachedSchedule(weekDate(week, 0), savedText,
                     prefs.getString(cacheKey(KEY_UPDATED + "_" + week, group), ""));
         }
         if (week.equals(prefs.getString(cacheKey(KEY_NEXT_WEEK, group), ""))) {
             String next = prefs.getString(cacheKey(KEY_NEXT_TEXT, group), "");
-            if (!next.isEmpty()) return new CachedSchedule(weekDate(week, 0), next,
+            if (matchesWeek(next, week)) return new CachedSchedule(weekDate(week, 0), next,
                     prefs.getString(cacheKey(KEY_NEXT_UPDATED, group), ""));
         }
         return exactWeek ? new CachedSchedule(weekDate(week, 0), "", "")
@@ -332,6 +376,38 @@ class ScheduleDataHelper {
         void read(String date, String time, String lesson, String place, String courseId) throws IOException;
     }
 
+    enum Directory {
+        TEACHER("teachers", "teach", "teacher"),
+        ROOM("auditories", "aud", "auditory");
+
+        private final String url, field;
+        private final Pattern selfLink;
+
+        Directory(String path, String field, String parameter) {
+            url = "https://bsuedu.ru/bsu/education/schedule/" + path + "/show_schedule.php";
+            this.field = field;
+            selfLink = Pattern.compile("(?i)<a\\b[^>]*\\bhref\\s*=\\s*['\"](?:\\./)?index\\.php\\?"
+                    + parameter + "=([0-9]+)['\"]");
+        }
+
+        String fetch(String id, String week) throws IOException {
+            if (!id.matches("[0-9]{1,15}") || !WEEK_KEY.matcher(week).matches()) throw new IOException("Некорректный запрос");
+            return parse(requestHtml(url, field + "=" + id + "&week=" + week), id, week);
+        }
+
+        String parse(String html, String id, String week) throws IOException {
+            String page = html.replaceAll("(?s)<!--.*?-->", "");
+            Matcher link = selfLink.matcher(page);
+            Matcher table = SCHEDULE_TABLE.matcher(page);
+            if (!link.find() || !id.equals(link.group(1)) || !table.find() || link.start() > table.start()) {
+                throw new IOException("Сайт не подтвердил выбранное расписание");
+            }
+            String text = parseTable(page, table.group(1), week, null, this);
+            if (!matchesWeek(text, week)) throw new IOException("Получена другая неделя");
+            return text.endsWith("\nНет занятий") ? "" : text;
+        }
+    }
+
     private static String parseScheduleResponse(String html, String group, String week) throws IOException {
         return parseScheduleResponse(html, group, week, null);
     }
@@ -343,12 +419,18 @@ class ScheduleDataHelper {
         if (!heading.find() || !("Группа " + group).equalsIgnoreCase(htmlText(heading.group(1))) || !table.find()) {
             throw new IOException("Сайт не вернул таблицу выбранной группы");
         }
+        return parseTable(html, table.group(1), week, reader, null);
+    }
 
+    private static String parseTable(String html, String table, String week, LessonReader reader,
+                                     Directory directory) throws IOException {
         StringBuilder result = new StringBuilder();
-        Matcher rows = TABLE_ROW.matcher(table.group(1));
+        Matcher rows = TABLE_ROW.matcher(table);
         int pairCount = 0;
+        boolean hasLesson = false;
         String currentDay = "";
         String currentTime = "";
+        String currentNumber = "";
         while (rows.find()) {
             if (Thread.currentThread().isInterrupted()) throw new IOException("Загрузка отменена");
             String row = rows.group(1);
@@ -369,6 +451,7 @@ class ScheduleDataHelper {
             String lesson = "";
             String teacher = "";
             String place = "";
+            String groups = "";
             String courseId = "";
 
             while (cells.find()) {
@@ -387,33 +470,53 @@ class ScheduleDataHelper {
                         }
                         break;
                     case "teacher": teacher = presentRoom(content.replaceFirst("(?iu)^преп\\.\\s*", "")); break;
-                    case "aud": place = presentRoom(content.replaceFirst("(?iu)^ауд\\.\\s*", "")); break;
+                    case "group":
+                    case "aud":
+                        // The room page uses id="aud" for the groups in that room.
+                        if (directory == Directory.ROOM || "group".equalsIgnoreCase(id.group(1))) {
+                            Matcher links = GROUP_LINK.matcher(cells.group(2));
+                            StringBuilder found = new StringBuilder();
+                            while (links.find()) appendLine(found, "гр. " + links.group(1));
+                            groups = found.length() == 0 ? content : found.toString();
+                        } else {
+                            place = presentRoom(content.replaceFirst("(?iu)^ауд\\.[\\s:]*", ""));
+                        }
+                        break;
                     default: break;
                 }
             }
 
             if (!number.isEmpty() || !time.isEmpty()) {
-                if (!PAIR_HEADING.matcher(number).matches() || !PAIR_TIME.matcher(time).matches()) {
+                if (!PAIR_HEADING.matcher(number).matches() || lessonTime(time) == null) {
                     throw new IOException("В таблице отсутствует номер или время пары");
                 }
-                currentTime = time;
-                appendLine(result, number + " " + time);
+                currentTime = normalizeSpacing(time);
+                currentNumber = number;
+                appendLine(result, currentNumber + " " + currentTime);
+                pairCount++;
+            } else if (directory != null && !currentTime.isEmpty() && !lesson.isEmpty()) {
+                // A rowspan on a directory page can span several unrelated lessons.
+                appendLine(result, currentNumber + " " + currentTime);
                 pairCount++;
             }
 
             if (currentTime.isEmpty()) continue;
+            if (!lesson.isEmpty()) hasLesson = true;
             if (reader != null && !lesson.isEmpty()) {
                 // Subgroup rows share the preceding date and time through HTML rowspan.
                 reader.read(currentDay, currentTime, lesson, place, courseId);
             }
             appendLine(result, lesson);
             if (!teacher.isEmpty()) appendLine(result, "Преп.: " + teacher);
+            if (!groups.isEmpty()) appendLine(result, groups);
             if (!place.isEmpty()) appendLine(result, "Ауд.: " + place);
         }
 
-        if (pairCount > 0) return result.toString();
-        String message = htmlText(html.replaceAll("(?is)<script\\b[^>]*>.*?</script>", ""));
-        if (message.contains("Нет занятий")) {
+        if (pairCount > 0) {
+            if (!hasLesson) throw new IOException("В таблице не указаны предметы");
+            return result.toString();
+        }
+        if (EMPTY_TABLE.matcher(html.replaceAll("(?is)<script\\b[^>]*>.*?</script>", "")).find()) {
             return weekDate(week, 0) + " Понедельник\nНет занятий";
         }
         throw new IOException("Таблица БелГУ пуста без подтверждения отсутствия занятий");
@@ -482,42 +585,24 @@ class ScheduleDataHelper {
     }
 
     static List<DaySchedule> splitDays(String fullWeekText) {
-        List<DaySchedule> result = new ArrayList<>();
-
-        String prepared = fullWeekText.replaceAll(
-                "(?i)(?<!\\n)(\\d{2}\\.\\d{2}\\.\\d{4}\\s+(?:Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье))",
-                "\n$1"
-        );
-
-        Pattern dayPattern = Pattern.compile(
-                "(?i)(\\d{2}\\.\\d{2}\\.\\d{4})\\s+" +
-                        "(Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье)" +
-                        "(\\s*\\(сегодня\\))?"
-        );
-        Matcher matcher = dayPattern.matcher(prepared);
-
-        List<Integer> starts = new ArrayList<>();
-        List<String> dates = new ArrayList<>();
-        List<String> names = new ArrayList<>();
-        List<Boolean> todayMarks = new ArrayList<>();
-
-        while (matcher.find()) {
-            starts.add(matcher.start());
-            dates.add(matcher.group(1));
-            names.add(matcher.group(2));
-            todayMarks.add(matcher.group(3) != null);
+        List<DaySchedule> days = new ArrayList<>();
+        Matcher header = DAY_START.matcher(fullWeekText);
+        String today = todayString();
+        int start = -1;
+        String date = "", name = "";
+        while (header.find()) {
+            if (start >= 0) addDay(days, date, name, fullWeekText.substring(start, header.start()), today);
+            start = header.start();
+            date = header.group(1);
+            name = header.group(2);
         }
+        if (start >= 0) addDay(days, date, name, fullWeekText.substring(start), today);
+        return days;
+    }
 
-        for (int i = 0; i < starts.size(); i++) {
-            int start = starts.get(i);
-            int end = (i + 1 < starts.size()) ? starts.get(i + 1) : prepared.length();
-            String block = prepared.substring(start, end).trim();
-            List<String> pairs = splitPairs(block);
-            boolean isActualToday = dates.get(i).equals(todayString());
-            result.add(new DaySchedule(dates.get(i), names.get(i), block, pairs, isActualToday));
-        }
-
-        return result;
+    private static void addDay(List<DaySchedule> days, String date, String name, String content, String today) {
+        String block = content.trim();
+        days.add(new DaySchedule(date, name, block, splitPairs(block), date.equals(today)));
     }
 
     static DaySchedule findToday(List<DaySchedule> days) {
@@ -525,41 +610,31 @@ class ScheduleDataHelper {
         for (DaySchedule day : days) {
             if (today.equals(day.displayDate)) return day;
         }
-
-        for (DaySchedule day : days) {
-            if (day.isToday && today.equals(day.displayDate)) return day;
-        }
-
         return null;
     }
 
     static List<String> splitPairs(String sectionText) {
         List<String> pairs = new ArrayList<>();
-        String normalized = sectionText.replace('\r', '\n')
-                .replaceAll("[ \\t]+", " ")
-                .replaceAll("\\n+", "\n");
-
-        Pattern pairPattern = Pattern.compile(
-                "(?is)(\\d+\\s*пара)\\s+(\\d{1,2}:\\d{2}\\s*-\\s*\\d{1,2}:\\d{2})(.*?)(?=\\n?\\s*\\d+\\s*пара\\s+\\d{1,2}:\\d{2}\\s*-\\s*\\d{1,2}:\\d{2}|$)"
-        );
-        Matcher matcher = pairPattern.matcher(normalized);
-        while (matcher.find()) {
-            String pairNumber = matcher.group(1).replaceAll("\\s+", " ").trim();
-            String time = matcher.group(2).replaceAll("\\s*-\\s*", " - ").trim();
-            String body = matcher.group(3).trim();
-
-            body = body.replaceAll("(?i)\\bпреп\\.", "\nПреп.:");
-            body = body.replaceAll("(?i)\\bауд\\.", "\nАуд.:");
-            body = body.replaceAll("(?i)Учебный корпус", "учебный корпус");
-            body = body.replaceAll("[ \\t]+", " ");
-            body = body.replaceAll("\\n\\s+", "\n");
-            body = body.replaceAll("\\n{2,}", "\n").trim();
-
-            String formatted = pairNumber + "  •  " + time;
-            if (!body.isEmpty()) formatted += "\n" + body;
-            pairs.add(formatted.trim());
+        String normalized = normalizeSpacing(sectionText);
+        Matcher header = PAIR_START.matcher(normalized);
+        String label = "";
+        int start = -1;
+        while (header.find()) {
+            if (start >= 0) pairs.add(formatPair(label, normalized.substring(start, header.start())));
+            label = header.group(1).replaceAll("\\s+", " ") + "  •  " + header.group(2).replaceAll("\\s*-\\s*", " - ");
+            start = header.end();
         }
+        if (start >= 0) pairs.add(formatPair(label, normalized.substring(start)));
         return pairs;
+    }
+
+    private static String formatPair(String label, String raw) {
+        String body = raw.replaceAll("(?iu)(?<!\\p{L})преп\\.[ \\t]*:?[ \\t]*", "\nПреп.: ")
+                .replaceAll("(?iu)(?<!\\p{L})ауд\\.[ \\t]*:?[ \\t]*", "\nАуд.: ")
+                .replaceAll("(?iu)Учебный корпус", "учебный корпус")
+                .replaceAll("[ \\t]+", " ")
+                .replaceAll(" *\\n\\s*", "\n").trim();
+        return body.isEmpty() ? label : label + "\n" + body;
     }
 
     static List<String> filterPairsForSubgroup(List<String> pairs, String subgroup) {
@@ -684,15 +759,8 @@ class ScheduleDataHelper {
             }
         }
 
-        int start = -1;
-        int end = -1;
-        Matcher matcher = Pattern.compile("(\\d{1,2}):(\\d{2})\\s*-\\s*(\\d{1,2}):(\\d{2})").matcher(time);
-        if (matcher.find()) {
-            start = Integer.parseInt(matcher.group(1)) * 60 + Integer.parseInt(matcher.group(2));
-            end = Integer.parseInt(matcher.group(3)) * 60 + Integer.parseInt(matcher.group(4));
-        }
-
-        return new PairInfo(pairName, time, lesson, place, start, end);
+        int[] range = lessonTime(time);
+        return new PairInfo(pairName, time, lesson, place, range == null ? -1 : range[0], range == null ? -1 : range[1]);
     }
 
     static String prettifyLessonLine(String line) {
@@ -702,7 +770,7 @@ class ScheduleDataHelper {
         clean = clean.replace("Аудитория:", "Аудитория: ").replaceAll("Аудитория:\\s+", "Аудитория: ");
         clean = clean.replace("Преподаватель:", "Преподаватель: ").replaceAll("Преподаватель:\\s+", "Преподаватель: ");
 
-        Matcher practice = Pattern.compile("(?i)^(пр\\.з\\.|лаб\\.)\\s*\\(п/г\\s*([^)]*)\\)\\s*(.+)$").matcher(clean);
+        Matcher practice = Pattern.compile("(?iu)^(пр\\.з\\.|лаб\\.)\\s*\\(п/г\\s*([^)]*)\\)\\s*(.+)$").matcher(clean);
         if (practice.find()) {
             String type = practice.group(1).toLowerCase(RU).startsWith("лаб") ? "Лабораторная" : "Практика";
             String group = practice.group(2).replaceAll("\\s+", " ").trim();
@@ -710,31 +778,44 @@ class ScheduleDataHelper {
             return type + " • " + group + " • " + subject;
         }
 
-        Matcher lecture = Pattern.compile("(?i)^лек\\.\\s*(.+)$").matcher(clean);
+        Matcher exam = Pattern.compile("(?iu)^((?:дифф?\\.?\\s*)?зач(?:[её]т)?)(?:\\.|(?=\\s))\\s*(.+)$").matcher(clean);
+        if (exam.find()) {
+            String type = exam.group(1).toLowerCase(RU).startsWith("ди") ? "Дифф. зачёт" : "Зачёт";
+            return type + " • " + exam.group(2).trim();
+        }
+
+        Matcher lecture = Pattern.compile("(?iu)^лек\\.\\s*(.+)$").matcher(clean);
         if (lecture.find()) {
             return "Лекция • " + lecture.group(1).trim();
         }
         return clean;
     }
 
+    private static final Pattern SPORTS_CENTRE = Pattern.compile("(?<![\\p{L}\\p{N}])уск(?![\\p{L}\\p{N}])");
+
     static boolean isHorkinaPlace(String place) {
+        if (place == null) return false;
         String lower = place.toLowerCase(RU);
         return lower.contains("универсальный") && lower.contains("спортив")
-                || lower.contains("уск")
+                || SPORTS_CENTRE.matcher(lower).find()
                 || lower.contains("хоркин");
+    }
+
+    private static String normalizeSpacing(String text) {
+        return removeInlineImagePlaceholders(text).replace('\u00A0', ' ').replace('\u202F', ' ')
+                .replace('\u2013', '-').replace('\u2014', '-').replace('\u2212', '-')
+                .replace('\r', '\n');
     }
 
     static String cleanupSection(String text) {
         if (text == null) return "";
-
-        text = text.replace('\u00A0', ' ');
-        text = text.replaceAll("(?i)(?<!\\n)(\\d{2}\\.\\d{2}\\.\\d{4}\\s+(?:Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье))", "\n$1");
-        text = text.replaceAll("(?i)Нашли ошибку[\\s\\S]*$", "");
+        text = JOINED_DAY.matcher(normalizeSpacing(text)).replaceAll("\n");
+        text = text.replaceAll("(?iu)Нашли ошибку[\\s\\S]*$", "");
         text = text.replaceAll("(?m)^\\s*Ссылка на расписание этой группы\\s*$", "");
+        text = text.replaceAll("(?m)^\\s*Группа\\s+\\d+\\s*$", "");
         text = text.replaceAll("[ \\t]+", " ");
-        text = text.replaceAll("\\n\\s+", "\n");
-        text = text.replaceAll("\\n{3,}", "\n\n");
-        return text.trim();
+        text = text.replaceAll("(?m)^\\s+|\\s+$", "");
+        return text.replaceAll("\\n{2,}", "\n").trim();
     }
 
     static String todayString() {

@@ -31,7 +31,7 @@ final class PegasViews {
     private final ProgressBar progress;
     private final TextView heading;
     private final TextView menu;
-    private final WebView web;
+    private WebView web;
     private ScrollView overlay;
     private EditText login, password;
     private CheckBox remember;
@@ -91,10 +91,17 @@ final class PegasViews {
         if (value >= 0) progress.setProgress(value);
     }
 
+    void beginNavigation() {
+        if (web != null) {
+            web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            web.setVisibility(View.INVISIBLE);
+        }
+        progress(-1);
+    }
+
     private LinearLayout cover() {
         removeOverlay();
-        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        web.setVisibility(View.INVISIBLE);
+        beginNavigation();
         overlay = new ScrollView(activity);
         overlay.setFillViewport(true);
         overlay.setBackgroundColor(colors.background);
@@ -284,7 +291,8 @@ final class PegasViews {
     void destroy() {
         if (popup != null) popup.dismiss();
         removeOverlay();
-        body.removeView(web);
+        if (web != null) body.removeView(web);
+        web = null;
     }
 
     private EditText field(boolean secret) {

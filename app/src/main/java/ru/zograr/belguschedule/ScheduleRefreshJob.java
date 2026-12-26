@@ -8,10 +8,12 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 
 import java.io.IOException;
 import java.util.Calendar;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class ScheduleRefreshJob extends JobService {
@@ -19,15 +21,15 @@ public class ScheduleRefreshJob extends JobService {
     private static final int MANUAL_JOB = 703;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Map<Integer, JobParameters> active = new HashMap<>();
+    private Refresh running;
 
-    static void schedule(Context context, boolean manual) {
+    static boolean schedule(Context context, boolean manual) {
         JobScheduler jobs = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        if (jobs == null) return;
+        if (jobs == null) return false;
 
         int id = manual ? MANUAL_JOB : DAILY_JOB;
         for (JobInfo pending : jobs.getAllPendingJobs()) {
-            if (pending.getId() == id) return;
+            if (pending.getId() == id) return true;
         }
 
         JobInfo job = new JobInfo.Builder(id, new ComponentName(context, ScheduleRefreshJob.class))
@@ -35,72 +37,113 @@ public class ScheduleRefreshJob extends JobService {
                 .setBackoffCriteria(30L * 60L * 1000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                 .setPersisted(!manual)
                 .build();
-        jobs.schedule(job);
+        return jobs.schedule(job) == JobScheduler.RESULT_SUCCESS;
     }
 
     @Override
     public boolean onStartJob(JobParameters params) {
-        active.put(params.getJobId(), params);
-        String group = ScheduleDataHelper.group(this);
-        String subgroup = ScheduleDataHelper.subgroup(this);
-        Calendar date = Calendar.getInstance();
-        String currentWeek = ScheduleDataHelper.weekKey(date, false);
-        String nextWeek = ScheduleDataHelper.nextWeekKey(date);
-        ScheduleDataHelper.CachedSchedule previousNext =
-                ScheduleDataHelper.scheduleCache(this, group, true, nextWeek);
-        long revision = ScheduleDataHelper.cacheRevision(this, group);
-        new Thread(() -> {
-            String current = fetchWeek(group, currentWeek);
-            if (current != null) {
-                main.post(() -> saveCurrent(params, group, currentWeek, revision, current));
-            }
-            int weekday = date.get(Calendar.DAY_OF_WEEK);
-            String knownCurrent = current != null ? current
-                    : ScheduleDataHelper.scheduleCache(this, group, true, currentWeek).text;
-            Calendar tomorrow = (Calendar) date.clone();
-            tomorrow.add(Calendar.DATE, 1);
-            boolean fetchNext = weekday == Calendar.FRIDAY || weekday == Calendar.SATURDAY
-                    || weekday == Calendar.SUNDAY
-                    || ScheduleDataHelper.shouldPreviewNextWeek(knownCurrent, date, subgroup)
-                    || ScheduleDataHelper.shouldPreviewNextWeek(knownCurrent, tomorrow, subgroup);
-            String next = fetchNext ? fetchWeek(group, nextWeek) : null;
-            boolean retry = current == null || fetchNext && next == null;
-            main.post(() -> complete(params, group, nextWeek, previousNext, next, retry));
-        }, "BelGUScheduleRefresh").start();
+        if (running == null) {
+            running = new Refresh();
+            running.active.put(params.getJobId(), params);
+            running.worker.start();
+        } else {
+            // Daily and manual jobs may both become runnable when connectivity returns.
+            running.active.put(params.getJobId(), params);
+        }
         return true;
     }
 
-    private String fetchWeek(String group, String week) {
+    @Override
+    public boolean onStopJob(JobParameters params) {
+        if (running != null && running.active.remove(params.getJobId()) != null) {
+            if (running.active.isEmpty()) {
+                running.cancelled = true;
+                running.worker.interrupt();
+                running = null;
+            }
+        }
+        return params.getJobId() == DAILY_JOB;
+    }
+
+    private final class Refresh implements Runnable {
+        final Map<Integer, JobParameters> active = new HashMap<>();
+        final Thread worker = new Thread(this, "BelGUScheduleRefresh");
+        volatile boolean cancelled;
+
+        @Override public void run() {
+            boolean retry = true;
+            try {
+                retry = refresh();
+            } catch (RuntimeException error) {
+                Log.w("BelGUWidgets", "Could not refresh schedule", error);
+            } finally {
+                if (!cancelled) {
+                    boolean failed = retry;
+                    WidgetUpdates.enqueue(ScheduleRefreshJob.this, WidgetUpdates.RENDER,
+                            () -> main.post(() -> complete(failed)));
+                }
+            }
+        }
+
+        private boolean refresh() {
+            Context context = ScheduleRefreshJob.this;
+            String group = ScheduleDataHelper.group(context);
+            String subgroup = ScheduleDataHelper.subgroup(context);
+            Calendar date = Calendar.getInstance();
+            String week = ScheduleDataHelper.weekKey(date, false);
+            long revision = ScheduleDataHelper.cacheRevision(context, group);
+            String current = fetchWeek(group, week);
+            if (cancelled || !group.equals(ScheduleDataHelper.group(context))) return false;
+            if (!week.equals(ScheduleDataHelper.currentWeekKey())) return true;
+            if (current != null) {
+                ScheduleDataHelper.saveFetchedScheduleIfCurrent(context, group, revision, current);
+            }
+            String knownCurrent = current != null ? current
+                    : ScheduleDataHelper.scheduleCache(context, group, true, week).text;
+            if (!shouldFetchNext(knownCurrent, date, subgroup) || cancelled) return current == null;
+
+            String nextWeek = ScheduleDataHelper.nextWeekKey(date);
+            ScheduleDataHelper.CachedSchedule previous =
+                    ScheduleDataHelper.scheduleCache(context, group, true, nextWeek);
+            String next = fetchWeek(group, nextWeek);
+            if (!cancelled && next != null && group.equals(ScheduleDataHelper.group(context))
+                    && week.equals(ScheduleDataHelper.currentWeekKey())) {
+                ScheduleDataHelper.CachedSchedule saved =
+                        ScheduleDataHelper.scheduleCache(context, group, true, nextWeek);
+                if (saved.text.equals(previous.text) && saved.updated.equals(previous.updated)) {
+                    ScheduleDataHelper.saveBrowsedWeek(context, group, nextWeek, next);
+                }
+            }
+            return current == null || next == null;
+        }
+
+        private void complete(boolean retry) {
+            if (running != this) return;
+            running = null;
+            for (JobParameters params : active.values()) {
+                jobFinished(params, retry && params.getJobId() == DAILY_JOB);
+            }
+        }
+    }
+
+    static boolean shouldFetchNext(String current, Calendar date, String subgroup) {
+        int weekday = date.get(Calendar.DAY_OF_WEEK);
+        if (weekday == Calendar.FRIDAY || weekday == Calendar.SATURDAY || weekday == Calendar.SUNDAY) {
+            return true;
+        }
+        String text = ScheduleDataHelper.cleanupSection(current);
+        List<ScheduleDataHelper.DaySchedule> days = ScheduleDataHelper.splitDays(text);
+        Calendar tomorrow = (Calendar) date.clone();
+        tomorrow.add(Calendar.DATE, 1);
+        return ScheduleDataHelper.shouldPreviewNextWeek(text, days, date, subgroup)
+                || ScheduleDataHelper.shouldPreviewNextWeek(text, days, tomorrow, subgroup);
+    }
+
+    private static String fetchWeek(String group, String week) {
         try {
             return ScheduleDataHelper.fetchScheduleText(group, week);
         } catch (IOException e) {
             return null;
         }
-    }
-
-    private void saveCurrent(JobParameters params, String group, String week, long revision, String text) {
-        if (active.get(params.getJobId()) == params && week.equals(ScheduleDataHelper.currentWeekKey())) {
-            ScheduleDataHelper.saveFetchedScheduleIfCurrent(this, group, revision, text);
-        }
-    }
-
-    private void complete(JobParameters params, String group, String nextWeek,
-                          ScheduleDataHelper.CachedSchedule previousNext, String next, boolean retry) {
-        if (active.get(params.getJobId()) != params) return;
-        active.remove(params.getJobId());
-        if (next != null && group.equals(ScheduleDataHelper.group(this))) {
-            ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, group, true, nextWeek);
-            if (saved.text.equals(previousNext.text) && saved.updated.equals(previousNext.updated)) {
-                ScheduleDataHelper.saveBrowsedWeek(this, group, nextWeek, next);
-            }
-        }
-        ScheduleWidgetProvider.updateAllWidgets(this);
-        jobFinished(params, retry && params.getJobId() == DAILY_JOB);
-    }
-
-    @Override
-    public boolean onStopJob(JobParameters params) {
-        active.remove(params.getJobId());
-        return params.getJobId() == DAILY_JOB;
     }
 }

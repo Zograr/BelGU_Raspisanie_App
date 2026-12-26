@@ -13,7 +13,6 @@ public class BootReceiver extends BroadcastReceiver {
                 && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
                 && !Intent.ACTION_TIME_CHANGED.equals(action)
                 && !Intent.ACTION_TIMEZONE_CHANGED.equals(action)) return;
-        DailyUpdateReceiver.scheduleDailyUpdate(context);
-        ScheduleWidgetProvider.updateAllWidgets(context);
+        WidgetUpdates.receive(context, goAsync(), WidgetUpdates.ALARMS | WidgetUpdates.RENDER);
     }
 }

@@ -28,6 +28,19 @@ public class PegasLinksTest {
         assertFalse(PegasLinks.isLogin(PegasLinks.ORIGIN + "/login/%69ndex.php"));
     }
 
+    @Test public void backAndRetryUseTheCurrentReadOnlyPage() {
+        String old = PegasLinks.COURSE + "312";
+        String material = PegasLinks.ORIGIN + "/mod/page/view.php?id=928";
+        assertEquals(material, PegasLinks.returnPage(material, old));
+        assertEquals(PegasLinks.COURSES, PegasLinks.returnPage(PegasLinks.COURSES, old));
+        assertEquals(PegasLinks.SEARCH, PegasLinks.returnPage(PegasLinks.SEARCH, old));
+        assertEquals(old, PegasLinks.returnPage(PegasLinks.LOGIN, old));
+        assertEquals(old, PegasLinks.returnPage(PegasLinks.ORIGIN + "/mod/quiz/attempt.php?id=4", old));
+        assertEquals(old, PegasLinks.returnPage(material + "&other=1", old));
+        assertEquals(old, PegasLinks.returnPage("https://example.org/mod/page/view.php?id=1", old));
+        assertEquals(PegasLinks.COURSES, PegasLinks.returnPage(null, "https://example.org/"));
+    }
+
     @Test public void courseAndSearchAreTheOnlySupportedStartingDestinations() {
         assertEquals(PegasLinks.COURSES, PegasLinks.start(null));
         assertEquals(PegasLinks.COURSES, PegasLinks.start("https://example.org"));

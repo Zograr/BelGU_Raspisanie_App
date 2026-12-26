@@ -1083,8 +1083,9 @@ class AuditoriumLinks {
     private static LinkedHashMap<String, String[]> matchScheduleRoom(String roomKey, String buildingKey,
                                                                      String buildingNumber) {
         LinkedHashMap<String, String[]> matches = new LinkedHashMap<>();
-        for (String[] row : DATA) {
-            if (!roomKey.equals(scheduleRoomKey(row[0]))) continue;
+        ArrayList<String[]> rows = Index.rooms.get(roomKey);
+        if (rows == null) return matches;
+        for (String[] row : rows) {
             String name = normalizeGroup(scheduleLabel(safe(row, 4)));
             boolean matchingNumber = !buildingNumber.isEmpty() && buildingNumber.equals(safe(row, 3))
                     && name.equals("учебный корпус " + buildingNumber);
@@ -1096,50 +1097,76 @@ class AuditoriumLinks {
         return matches;
     }
 
+    private static final Pattern ROOM_PREFIX = Pattern.compile("^(?:аудитория|ауд\\.?)(?=\\s|:|№)\\s*[:№]?\\s*");
+    private static final Pattern SPACES = Pattern.compile("\\s+");
+    private static final Pattern GROUP_EXTRA = Pattern.compile("[^0-9a-zа-я./,() -]+");
+    private static final Pattern CAMPUS = Pattern.compile("(?iu)^учебный корпус\\s*№?\\s*(\\d{1,3})(?:\\D|$)");
+    private static final Pattern ROOM_PARTS = Pattern.compile("(\\d+)(?:[-/](\\d+))?");
+
     private static String scheduleRoomKey(String value) {
-        return scheduleLabel(value).toLowerCase(RU).replace('ё', 'е')
-                .replaceFirst("^(?:аудитория|ауд\\.?)(?=\\s|:|№)\\s*[:№]?\\s*", "")
-                .replaceFirst("^№", "").replaceAll("\\s+", "");
+        String name = scheduleLabel(value).toLowerCase(RU).replace('ё', 'е');
+        name = ROOM_PREFIX.matcher(name).replaceFirst("");
+        if (name.startsWith("№")) name = name.substring(1);
+        return SPACES.matcher(name).replaceAll("");
     }
 
     private static String scheduleLabel(String value) {
         return value == null ? "" : value.replace('\u00a0', ' ').replace('\u202f', ' ')
-                .replace('–', '-').replace('—', '-').replace('−', '-').trim();
+                .replace('–', '-').replace('—', '-').replace('−', '-')
+                .replace('‐', '-').replace('‑', '-').trim();
+    }
+
+    /** Normalize the catalog once. Keep distinct buildings even if their links are shared. */
+    private static final class Index {
+        static final LinkedHashMap<String, ArrayList<String[]>> rooms = new LinkedHashMap<>();
+        static final LinkedHashMap<String, ArrayList<String[]>> buildings = new LinkedHashMap<>();
+        static final String[] names;
+
+        static {
+            for (String[] row : DATA) {
+                add(rooms, scheduleRoomKey(row[0]), row);
+                add(buildings, normalizeGroup(row[1]), row);
+            }
+            ArrayList<String> labels = new ArrayList<>();
+            for (ArrayList<String[]> rows : buildings.values()) labels.add(rows.get(0)[1].trim());
+            Collections.sort(labels, (a, b) -> {
+                int order = buildingNumber(a) - buildingNumber(b);
+                return order != 0 ? order : a.compareToIgnoreCase(b);
+            });
+            names = labels.toArray(new String[0]);
+        }
+
+        private static void add(LinkedHashMap<String, ArrayList<String[]>> map, String key, String[] row) {
+            if (key.isEmpty()) return;
+            ArrayList<String[]> rows = map.get(key);
+            if (rows == null) {
+                rows = new ArrayList<>();
+                map.put(key, rows);
+            }
+            rows.add(row);
+        }
     }
 
     static String[] buildings() {
-        LinkedHashMap<String, String> map = new LinkedHashMap<>();
-        for (String[] row : DATA) {
-            String label = row[1] == null ? "" : row[1].trim();
-            String key = normalizeGroup(label);
-            if (!key.isEmpty() && !map.containsKey(key)) map.put(key, label);
-        }
-        ArrayList<String> out = new ArrayList<>(map.values());
-        Collections.sort(out, (a, b) -> {
-            int na = buildingNumber(a);
-            int nb = buildingNumber(b);
-            if (na != nb) return na - nb;
-            return normalizeGroup(a).compareTo(normalizeGroup(b));
-        });
-        return out.toArray(new String[0]);
+        return Index.names.clone();
     }
 
     static String[][] roomsForBuilding(String building) {
         String groupKey = normalizeGroup(building);
         ArrayList<String[]> out = new ArrayList<>();
         HashSet<String> seen = new HashSet<>();
-        for (String[] row : DATA) {
-            String rowKey = normalizeGroup(row[1]);
-            if (groupKey.isEmpty() || rowKey.equals(groupKey)) {
-                String key = normalizeRoom(row[0]) + "|" + rowKey + "|" + row[2];
-                if (!seen.contains(key)) {
-                    seen.add(key);
-                    out.add(compactRow(row));
-                }
-            }
+        if (groupKey.isEmpty()) {
+            for (String[] row : DATA) addRoom(out, seen, normalizeGroup(row[1]), row);
+        } else {
+            ArrayList<String[]> rows = Index.buildings.get(groupKey);
+            if (rows != null) for (String[] row : rows) addRoom(out, seen, groupKey, row);
         }
         Collections.sort(out, (a, b) -> compareRoomNumbers(a[0], b[0]));
         return out.toArray(new String[0][0]);
+    }
+
+    private static void addRoom(ArrayList<String[]> out, HashSet<String> seen, String key, String[] row) {
+        if (seen.add(normalizeRoom(row[0]) + "|" + key + "|" + row[2])) out.add(compactRow(row));
     }
 
     static String[][] search(String query, int limit) {
@@ -1174,15 +1201,8 @@ class AuditoriumLinks {
         return row[index].trim();
     }
     private static int buildingNumber(String value) {
-        try {
-            Matcher m = Pattern.compile("^\\s*(\\d{1,3})|(?:^|\\D)(\\d{1,3})(?:\\D|$)")
-                    .matcher(value == null ? "" : value);
-            if (m.find()) {
-                String n = m.group(1) != null ? m.group(1) : m.group(2);
-                return Integer.parseInt(n);
-            }
-        } catch (Exception ignored) {}
-        return 9999;
+        Matcher number = CAMPUS.matcher(value);
+        return number.find() ? Integer.parseInt(number.group(1)) : 9999;
     }
 
 
@@ -1199,8 +1219,7 @@ class AuditoriumLinks {
         int first = 99999;
         int second = 99999;
 
-        Matcher m = Pattern.compile("(\\d+)(?:[-/](\\d+))?")
-                .matcher(value == null ? "" : value);
+        Matcher m = ROOM_PARTS.matcher(value == null ? "" : value);
 
         if (m.find()) {
             try { first = Integer.parseInt(m.group(1)); } catch (Exception ignored) {}
@@ -1211,16 +1230,10 @@ class AuditoriumLinks {
 
         return new int[]{first, second};
     }
+    private static final Pattern ROOM_EXTRA = Pattern.compile("аудитория|ауд\\.?|\\([^)]*\\)|[^0-9a-zа-я./-]+");
+
     private static String normalizeRoom(String value) {
-        if (value == null) return "";
-        return value.toLowerCase(RU)
-                .replace('ё', 'е')
-                .replaceAll("(?i)аудитория", "")
-                .replaceAll("(?i)ауд\\.", "")
-                .replaceAll("(?i)ауд", "")
-                .replaceAll("\\([^)]*\\)", "")
-                .replaceAll("[^0-9a-zа-я./-]+", "")
-                .trim();
+        return ROOM_EXTRA.matcher(scheduleLabel(value).toLowerCase(RU).replace('ё', 'е')).replaceAll("");
     }
     private static String normalizeBuilding(String value) {
         if (value == null) return "";
@@ -1251,12 +1264,7 @@ class AuditoriumLinks {
 
 
     private static String normalizeGroup(String value) {
-        if (value == null) return "";
-        return value.toLowerCase(RU)
-                .replace('ё', 'е')
-                .replace("№", " ")
-                .replaceAll("\\s+", " ")
-                .replaceAll("[^0-9a-zа-я./,() -]+", "")
-                .trim();
+        String name = scheduleLabel(value).toLowerCase(RU).replace('ё', 'е').replace('№', ' ');
+        return GROUP_EXTRA.matcher(SPACES.matcher(name).replaceAll(" ")).replaceAll("").trim();
     }
 }

@@ -51,7 +51,7 @@ p:has(> #auth-max-login), .login-identityprovider:has(> a[href*="/auth/max/"]),
   }
   #page-wrapper > nav.navbar ~ #page.drawers > #page-header,
   #page-wrapper > nav.navbar ~ #page.drawers > #topofscroll {
-    margin-inline: 0 !important;
+    margin-left: 0 !important; margin-right: 0 !important;
     max-width: 100%;
     width: 100%;
     box-sizing: border-box;
@@ -61,7 +61,7 @@ p:has(> #auth-max-login), .login-identityprovider:has(> a[href*="/auth/max/"]),
     margin-bottom: 0;
   }
   /* Match the 10px page gutter. Moove's -15px margins create a sideways scroll. */
-  #page.drawers > #page-footer { margin-inline: -10px !important; overflow-wrap: anywhere; }
+  #page.drawers > #page-footer { margin-left: -10px !important; margin-right: -10px !important; overflow-wrap: anywhere; }
   #page-course-search:has(#region-main .simplesearchform) #page-header .simplesearchform {
     display: none !important;
   }
@@ -79,8 +79,8 @@ p:has(> #auth-max-login), .login-identityprovider:has(> a[href*="/auth/max/"]),
     padding: 9px 10px !important;
     white-space: normal;
   }
-  #page-wrapper .secondary-navigation .nav { flex-wrap: wrap; margin-inline: 0; }
-  #page-wrapper .secondary-navigation .nav-item { min-width: 0; margin-inline: 0 !important; }
+  #page-wrapper .secondary-navigation .nav { flex-wrap: wrap; margin-left: 0; margin-right: 0; }
+  #page-wrapper .secondary-navigation .nav-item { min-width: 0; margin-left: 0 !important; margin-right: 0 !important; }
   .page-context-header, .page-header-headings, .page-header-headings h1,
   .course-content .sectionname, .section-title, .activityname, .activitytitle,
   .dashboard-card .coursename, .dashboard-card .course-category, .course-listitem .coursename {

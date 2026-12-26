@@ -43,4 +43,13 @@ final class PegasLinks {
         }
         return COURSES;
     }
+
+    // Retry an identifiable view, never an action, login redirect, submitted form or quiz attempt.
+    static String returnPage(String url, String fallback) {
+        if (isSite(url) && (url.equals(start(url))
+                || url.matches("https://pegas\\.bsuedu\\.ru/mod/(?:page|book|folder|resource|assign|forum|quiz)/view\\.php\\?id=[0-9]{1,10}"))) {
+            return url;
+        }
+        return start(fallback);
+    }
 }

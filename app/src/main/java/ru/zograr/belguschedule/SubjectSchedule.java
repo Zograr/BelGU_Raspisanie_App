@@ -22,8 +22,6 @@ final class SubjectSchedule {
             "(?iu)^(?:лекция|практика|лабораторная|(?:дифф?\\.?\\s*)?зач[ёе]т)\\s*•\\s*");
     private static final Pattern SECTION = Pattern.compile(
             "(?iu)^(?:\\(\\s*п/г\\s*[^)]*\\)|[12]\\s*(?:подгруппа\\s*)?•)\\s*");
-    private static final Pattern TIME = Pattern.compile(
-            "([01]?\\d|2[0-3]):([0-5]\\d)\\s*-\\s*([01]?\\d|2[0-3]):([0-5]\\d)");
     private final List<Lesson> lessons = new ArrayList<>();
 
     static String title(String label) {
@@ -89,12 +87,12 @@ final class SubjectSchedule {
             throw new IOException("Некорректная запись в расписании");
         }
         int day = Integer.parseInt(ScheduleDataHelper.sortableDate(date));
-        Matcher hours = TIME.matcher(time);
-        if (day < term.start || day > term.end || SemesterDates.dayKey(SemesterDates.calendar(day)) != day || !hours.matches()) {
+        int[] hours = ScheduleDataHelper.lessonTime(time);
+        if (day < term.start || day > term.end || SemesterDates.dayKey(SemesterDates.calendar(day)) != day || hours == null) {
             throw new IOException("Дата или время не соответствуют периоду");
         }
-        int start = Integer.parseInt(hours.group(1)) * 60 + Integer.parseInt(hours.group(2));
-        int end = Integer.parseInt(hours.group(3)) * 60 + Integer.parseInt(hours.group(4));
+        int start = hours[0];
+        int end = hours[1];
         lessons.add(new Lesson(date, day, time, start, end, label, room, id));
     }
 
@@ -128,25 +126,31 @@ final class SubjectSchedule {
         String wanted = key(title);
         Set<String> slots = new HashSet<>();
         Set<String> courses = new HashSet<>();
+        Set<String> exactCourses = new HashSet<>();
+        int[] selected = ScheduleDataHelper.lessonTime(selectedTime);
         for (Lesson lesson : lessons) {
             if (!lesson.subject.equals(wanted)) continue;
             if (lesson.subgroup != null && !ScheduleDataHelper.SUBGROUP_ALL.equals(subgroup)
                     && !lesson.subgroup.equals(subgroup)) continue;
             if (!lesson.courseId.isEmpty()) {
                 courses.add(lesson.courseId);
-                if (lesson.date.equals(selectedDate) && lesson.time.equals(selectedTime)) {
-                    summary.courseId = lesson.courseId;
+                if (selected != null && lesson.date.equals(selectedDate)
+                        && lesson.start == selected[0] && lesson.end == selected[1]) {
+                    exactCourses.add(lesson.courseId);
                 }
             }
-            // Both subgroups can have the same class at the same time.
-            if (!slots.add(lesson.date + "/" + lesson.start + "/" + lesson.end)) continue;
+            // Merge simultaneous subgroup classes, but keep assessments separate.
+            String category = lesson.regular ? "class" : lesson.kind;
+            if (!slots.add(lesson.date + "/" + lesson.start + "/" + lesson.end + "/" + category)) continue;
             if (lesson.regular) summary.total++;
             if (lesson.day > today || (lesson.day == today && lesson.start > minutes)) {
                 if (lesson.regular) summary.remaining++;
                 summary.upcoming.add(lesson);
             }
         }
-        if (summary.courseId.isEmpty() && courses.size() == 1) {
+        if (exactCourses.size() == 1) {
+            summary.courseId = exactCourses.iterator().next();
+        } else if (courses.size() == 1) {
             summary.courseId = courses.iterator().next();
         }
         summary.found = !slots.isEmpty();

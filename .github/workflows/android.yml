@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   check:
-    name: Build and lint
+    name: Build, test and lint
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -37,8 +37,11 @@ jobs:
             sdkmanager "platforms;android-35"
           fi
 
-      - name: Build and run Android Lint
-        run: bash ./gradlew --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Test Pegas in headless Chrome
+        run: python3 tools/check_pegas_layout.py
+
+      - name: Build, run unit tests and Android Lint
+        run: bash ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
       - name: Upload lint reports
         if: ${{ !cancelled() }}

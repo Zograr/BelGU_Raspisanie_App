@@ -41,6 +41,7 @@ public class PegasActivity extends Activity {
     private PegasPage page;
     private PegasAccountStore store;
     private String destination;
+    private String retryTarget;
     private String subject;
     private boolean saved;
     private boolean manual;
@@ -50,6 +51,8 @@ public class PegasActivity extends Activity {
     private boolean loginFlow;
     private boolean failed;
     private boolean ready;
+    private boolean backPending;
+    private int pageCommand;
     private int navigation;
     private PegasAccountStore.Account toSave;
     private ValueCallback<Uri[]> fileResult;
@@ -71,10 +74,12 @@ public class PegasActivity extends Activity {
             try {
                 PegasPage presentation = new PegasPage(getApplicationContext(), colors);
                 boolean remembered = store.saved();
+                boolean appColors = getSharedPreferences("pegas_display", MODE_PRIVATE).getBoolean("themed", true);
                 main.post(() -> {
                     if (closed()) return;
                     page = presentation;
                     saved = remembered;
+                    themed = appColors;
                     if (saved) start(); else clearWebsite(this::start);
                 });
             } catch (IOException unavailable) {
@@ -138,6 +143,10 @@ public class PegasActivity extends Activity {
     }
 
     private final class PegasClient extends WebViewClient {
+        @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            return LoginPresentation.optionalButton(request);
+        }
+
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             if (!request.isForMainFrame()) return false;
             return externalNavigation(request.getUrl().toString(), request.hasGesture());
@@ -154,8 +163,11 @@ public class PegasActivity extends Activity {
                 return;
             }
             navigation++;
+            backPending = false;
             cancelFileChoice();
+            if (web.isShown()) ui.beginNavigation();
             if (PegasLinks.isLogin(url)) secure(true);
+            if (!loginFlow) retryTarget = PegasLinks.returnPage(url, destination);
             if (url.startsWith(PegasLinks.COURSE) && !PegasLinks.start(url).equals(PegasLinks.COURSES)) {
                 if (!destination.equals(url)) subject = "";
                 destination = url;
@@ -170,23 +182,46 @@ public class PegasActivity extends Activity {
         @Override public void onPageFinished(WebView view, String url) {
             if (!current(url)) return;
             final int version = navigation;
-            view.evaluateJavascript(page.decorate(themed), null);
-            view.evaluateJavascript(PegasPage.STATE, result -> {
+            view.evaluateJavascript(page.decorate(themed), installed -> {
                 if (version != navigation || !current(url)) return;
-                main.removeCallbacks(timeout);
-                finished(url, result);
+                if (!"true".equals(installed)) {
+                    fail("Не удалось подготовить страницу Пегаса. Повтори попытку.");
+                    return;
+                }
+                view.evaluateJavascript(PegasPage.STATE, result -> {
+                    if (version != navigation || !current(url)) return;
+                    main.removeCallbacks(timeout);
+                    finished(url, result);
+                });
             });
         }
 
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request.isForMainFrame() && !failed) {
+            if (request.isForMainFrame() && current(request.getUrl().toString())) {
                 fail("Не удалось подключиться к Пегасу. Проверь интернет и повтори попытку.");
             }
         }
 
         @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse error) {
-            if (!request.isForMainFrame() || failed) return;
+            if (!request.isForMainFrame() || !current(request.getUrl().toString())) return;
             if (error.getStatusCode() >= 500) fail("На стороне БелГУ возникла ошибка. Попробуй немного позже.");
+        }
+
+        @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+            if (view == web && !isDestroyed()) {
+                navigation++;
+                ready = false;
+                failed = true;
+                main.removeCallbacks(timeout);
+                cancelFileChoice();
+                toSave = null;
+                page = null;
+                web = null;
+                ui.destroy();
+                view.destroy();
+                if (!isFinishing()) ui.error("Android закрыл страницу Пегаса. Открой её ещё раз.");
+            }
+            return true;
         }
 
         @Override public void onFormResubmission(WebView view, android.os.Message dontResend,
@@ -215,7 +250,7 @@ public class PegasActivity extends Activity {
             toSave = null;
             submitted = false;
             manual = false;
-            CookieManager.getInstance().flush();
+            PegasAccountStore.IO.execute(CookieManager.getInstance()::flush);
             if (loginFlow) {
                 loginFlow = false;
                 web.clearHistory();
@@ -232,7 +267,20 @@ public class PegasActivity extends Activity {
             if (!login) manual = true;
         }
         secure(PegasLinks.isLogin(url) || submitted);
-        ui.website(pageTitle(url));
+        showPreparedPage(url);
+    }
+
+    private void showPreparedPage(String url) {
+        // The script callback confirms the DOM change. Wait for the corresponding
+        // rendered frame too, including on reloads initiated inside Moodle.
+        watch();
+        web.postVisualStateCallback(navigation, new WebView.VisualStateCallback() {
+            @Override public void onComplete(long id) {
+                if (id != navigation || !current(url)) return;
+                main.removeCallbacks(timeout);
+                ui.website(pageTitle(url));
+            }
+        });
     }
 
     private String pageTitle(String url) {
@@ -310,7 +358,7 @@ public class PegasActivity extends Activity {
         toSave = null;
         loginFlow = true;
         secure(true);
-        ui.website("Вход на сайте");
+        showPreparedPage(web.getUrl());
     }
 
     private void watch() {
@@ -340,6 +388,8 @@ public class PegasActivity extends Activity {
     private void navigate(String url) {
         if (!ready || !PegasLinks.isSite(url)) return;
         navigation++;
+        retryTarget = url;
+        backPending = false;
         failed = false;
         manual = false;
         submitted = false;
@@ -351,7 +401,7 @@ public class PegasActivity extends Activity {
     }
 
     void retry() {
-        if (page == null) recreate(); else navigate(destination);
+        if (page == null) recreate(); else navigate(PegasLinks.returnPage(retryTarget, destination));
     }
 
     private void openSection(String link) {
@@ -361,17 +411,32 @@ public class PegasActivity extends Activity {
         navigate(link);
     }
 
+    /** Moodle may be busy rendering. Keep the native menu and Back usable if JS never replies. */
+    private void pageControl(String script, ValueCallback<String> reply) {
+        int command = ++pageCommand;
+        int version = navigation;
+        ValueCallback<String> once = result -> {
+            if (command != pageCommand || version != navigation || closed()) return;
+            pageCommand++;
+            reply.onReceiveValue(result);
+        };
+        Runnable fallback = () -> once.onReceiveValue(null);
+        main.postDelayed(fallback, 900L);
+        web.evaluateJavascript(script, result -> {
+            main.removeCallbacks(fallback);
+            once.onReceiveValue(result);
+        });
+    }
+
     void menu() {
-        if (!ready) return;
+        if (!ready || closed() || backPending) return;
         String url = web.getUrl();
         if (!web.isShown() || !current(url)) {
             showMenu(0);
             return;
         }
-        int version = navigation;
-        web.evaluateJavascript(PegasPage.drawers(0), result -> {
-            if (version != navigation || !current(url)) return;
-            showMenu("3".equals(result) ? 3 : "2".equals(result) ? 2 : "1".equals(result) ? 1 : 0);
+        pageControl(PegasPage.drawers(0), result -> {
+            if (current(url)) showMenu("3".equals(result) ? 3 : "2".equals(result) ? 2 : "1".equals(result) ? 1 : 0);
         });
     }
 
@@ -400,6 +465,7 @@ public class PegasActivity extends Activity {
             labels.add(themed ? "Цвета сайта" : "Тема приложения");
             actions.add(() -> {
                 themed = !themed;
+                getSharedPreferences("pegas_display", MODE_PRIVATE).edit().putBoolean("themed", themed).apply();
                 if (current(web.getUrl())) web.evaluateJavascript(page.decorate(themed), null);
             });
         }
@@ -457,7 +523,7 @@ public class PegasActivity extends Activity {
             web.clearCache(true);
             WebStorage.getInstance().deleteAllData();
             cookies.removeAllCookies(ignored -> {
-                cookies.flush();
+                PegasAccountStore.IO.execute(cookies::flush);
                 finished.run();
             });
         } else {
@@ -465,7 +531,7 @@ public class PegasActivity extends Activity {
             // the Moodle login for this exact host on these releases.
             cookies.setCookie(PegasLinks.ORIGIN + "/", "MoodleSession=; Path=/; Max-Age=0; Secure; HttpOnly",
                     ignored -> {
-                        cookies.flush();
+                        PegasAccountStore.IO.execute(cookies::flush);
                         finished.run();
                     });
         }
@@ -485,7 +551,7 @@ public class PegasActivity extends Activity {
     }
 
     void browser() {
-        openExternal(destination);
+        openExternal(PegasLinks.returnPage(web != null && web.isShown() ? web.getUrl() : retryTarget, destination));
     }
 
     void recover() {
@@ -520,8 +586,18 @@ public class PegasActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (!failed && web != null && web.isShown() && web.canGoBack()) web.goBack();
-        else finish();
+        if (closed() || !web.isShown() || !current(web.getUrl())) {
+            if (web != null && !failed && signedIn && !submitted && web.canGoBack()) web.goBack();
+            else finish();
+            return;
+        }
+        if (backPending) return;
+        backPending = true;
+        pageControl(PegasPage.CLOSE_DRAWER, result -> {
+            backPending = false;
+            if ("true".equals(result)) return;
+            if (result != null && web.canGoBack()) web.goBack(); else finish();
+        });
     }
 
     private void cancelFileChoice() {
@@ -533,7 +609,7 @@ public class PegasActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != PICK_FILE || fileResult == null) return;
         ArrayList<Uri> files = new ArrayList<>();
-        if (data != null && resultCode == RESULT_OK && signedIn && PegasLinks.isSite(web.getUrl())) {
+        if (data != null && resultCode == RESULT_OK && !closed() && signedIn && PegasLinks.isSite(web.getUrl())) {
             if (data.getClipData() != null) {
                 for (int i = 0; i < data.getClipData().getItemCount(); i++) {
                     Uri item = data.getClipData().getItemAt(i).getUri();

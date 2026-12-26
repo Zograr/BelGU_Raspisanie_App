@@ -23,7 +23,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Ближайшая пара"
+            android:text="@string/widget_next_title"
             android:textColor="#F4FFF6"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -38,7 +38,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="6dp"
             android:paddingBottom="2dp"
-            android:text="Загрузка"
+            android:text="@string/widget_loading"
             android:textColor="#DFFFE7"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -50,8 +50,8 @@
             android:layout_marginStart="4dp"
             android:background="@drawable/widget_badge"
             android:gravity="center"
-            android:contentDescription="Обновить расписание"
-            android:text="↻"
+            android:contentDescription="@string/widget_action_refresh"
+            android:text="@string/widget_refresh_icon"
             android:textColor="#FFFFFF"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -63,7 +63,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-        android:text="--:--"
+        android:text="@string/widget_time_placeholder"
         android:textColor="#FFFFFF"
         android:textSize="19sp"
         android:textStyle="bold" />
@@ -74,8 +74,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-
-        android:text="Расписание не найдено"
+        android:text="@string/widget_no_schedule"
         android:textColor="#FFFFFF"
         android:textSize="15sp"
         android:textStyle="bold" />
@@ -86,8 +85,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-
-        android:text="Открой приложение"
+        android:text="@string/widget_open"
         android:textColor="#D9F7DE"
         android:textSize="12sp" />
 
@@ -98,7 +96,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:gravity="end"
-        android:text="автообновление 7:00"
+        android:text="@string/widget_auto_update"
         android:textColor="#B7E8C7"
-        android:textSize="10sp" />
+        android:textSize="11sp" />
 </LinearLayout>

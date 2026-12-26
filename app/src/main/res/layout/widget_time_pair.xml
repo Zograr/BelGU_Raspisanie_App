@@ -29,7 +29,7 @@
             android:paddingTop="2dp"
             android:paddingEnd="3dp"
             android:paddingBottom="2dp"
-            android:text="Сейчас"
+            android:text="@string/widget_now"
             android:textColor="#E8FFF0"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -42,8 +42,8 @@
             android:layout_marginStart="4dp"
             android:background="@drawable/widget_badge"
             android:gravity="center"
-            android:contentDescription="Обновить расписание"
-            android:text="↻"
+            android:contentDescription="@string/widget_action_refresh"
+            android:text="@string/widget_refresh_icon"
             android:textColor="#FFFFFF"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -55,7 +55,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-        android:text="--:--"
+        android:text="@string/widget_time_placeholder"
         android:textColor="#FFFFFF"
         android:textSize="15sp"
         android:textStyle="bold" />
@@ -65,8 +65,7 @@
         android:id="@+id/widget_lesson"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-
-        android:text="Пара"
+        android:text="@string/widget_lesson"
         android:textColor="#E5FBE9"
         android:textSize="13sp"
         android:textStyle="bold" />
@@ -76,8 +75,7 @@
         android:id="@+id/widget_place"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-
-        android:text="Аудитория"
+        android:text="@string/widget_room"
         android:textColor="#B7E8C7"
         android:textSize="11sp" />
 </LinearLayout>

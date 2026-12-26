@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.SystemClock;
+import android.util.Log;
 
 import java.util.Calendar;
 
@@ -22,20 +23,34 @@ public class DailyUpdateReceiver extends BroadcastReceiver {
         String action = intent.getAction();
 
         if (ACTION_DAILY_UPDATE.equals(action)) {
-            String date = ScheduleDataHelper.todayString();
-            if (!date.equals(ScheduleDataHelper.prefs(context).getString(KEY_LAST_DAILY_REQUEST, ""))) {
-                ScheduleRefreshJob.schedule(context, false);
-                ScheduleDataHelper.prefs(context).edit().putString(KEY_LAST_DAILY_REQUEST, date).apply();
-            }
-            scheduleDailyUpdate(context);
+            WidgetUpdates.receive(context, goAsync(), WidgetUpdates.DAILY | WidgetUpdates.ALARMS | WidgetUpdates.RENDER);
         } else if (ACTION_REFRESH_WIDGETS.equals(action)) {
-            ScheduleRefreshJob.schedule(context, true);
+            WidgetUpdates.receive(context, goAsync(), WidgetUpdates.MANUAL | WidgetUpdates.RENDER);
         } else if (ACTION_WIDGET_TICK.equals(action)) {
-            ScheduleWidgetProvider.updateAllWidgets(context);
+            WidgetUpdates.receive(context, goAsync(), WidgetUpdates.RENDER);
         }
     }
 
     static void scheduleDailyUpdate(Context context) {
+        WidgetUpdates.enqueue(context, WidgetUpdates.ALARMS, null);
+    }
+
+    static void updateAlarmsAndJobs(Context context, int actions) {
+        boolean submitted = false;
+        boolean retry = false;
+        if ((actions & WidgetUpdates.DAILY) != 0) {
+            String date = ScheduleDataHelper.todayString();
+            if (!date.equals(ScheduleDataHelper.prefs(context).getString(KEY_LAST_DAILY_REQUEST, ""))) {
+                submitted = requestRefresh(context, false);
+                if (submitted) {
+                    ScheduleDataHelper.prefs(context).edit().putString(KEY_LAST_DAILY_REQUEST, date).apply();
+                } else {
+                    retry = true;
+                }
+            }
+        }
+        if (!submitted && (actions & WidgetUpdates.MANUAL) != 0) requestRefresh(context, true);
+        if ((actions & WidgetUpdates.ALARMS) == 0) return;
         AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (alarms == null) return;
 
@@ -43,12 +58,7 @@ public class DailyUpdateReceiver extends BroadcastReceiver {
         int minute = ScheduleDataHelper.prefs(context).getInt(ScheduleDataHelper.KEY_AUTO_UPDATE_MINUTE, 0);
         boolean ranToday = ScheduleDataHelper.todayString().equals(
                 ScheduleDataHelper.prefs(context).getString(KEY_LAST_DAILY_REQUEST, ""));
-        Calendar next = Calendar.getInstance();
-        next.set(Calendar.HOUR_OF_DAY, Math.max(0, Math.min(23, hour)));
-        next.set(Calendar.MINUTE, Math.max(0, Math.min(59, minute)));
-        next.set(Calendar.SECOND, 0);
-        next.set(Calendar.MILLISECOND, 0);
-        if (ranToday) next.add(Calendar.DAY_OF_YEAR, 1);
+        Calendar next = nextAlarm(Calendar.getInstance(), hour, minute, ranToday, retry);
         alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.getTimeInMillis(),
                 alarmIntent(context, ACTION_DAILY_UPDATE, 700, PendingIntent.FLAG_UPDATE_CURRENT));
 
@@ -62,6 +72,30 @@ public class DailyUpdateReceiver extends BroadcastReceiver {
         } else if (tick != null) {
             alarms.cancel(tick);
             tick.cancel();
+        }
+    }
+
+    static Calendar nextAlarm(Calendar now, int hour, int minute, boolean ranToday, boolean retry) {
+        Calendar next = (Calendar) now.clone();
+        if (retry) {
+            // A rejected job must not immediately re-trigger the same overdue alarm.
+            next.add(Calendar.MINUTE, 30);
+            return next;
+        }
+        next.set(Calendar.HOUR_OF_DAY, Math.max(0, Math.min(23, hour)));
+        next.set(Calendar.MINUTE, Math.max(0, Math.min(59, minute)));
+        next.set(Calendar.SECOND, 0);
+        next.set(Calendar.MILLISECOND, 0);
+        if (ranToday) next.add(Calendar.DAY_OF_YEAR, 1);
+        return next;
+    }
+
+    private static boolean requestRefresh(Context context, boolean manual) {
+        try {
+            return ScheduleRefreshJob.schedule(context, manual);
+        } catch (RuntimeException error) {
+            Log.w("BelGUWidgets", "Could not schedule refresh", error);
+            return false;
         }
     }
 

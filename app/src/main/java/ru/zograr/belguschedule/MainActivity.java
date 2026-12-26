@@ -1,5 +1,12 @@
 package ru.zograr.belguschedule;
 
+import ru.zograr.belguschedule.ScheduleDataHelper.DaySchedule;
+
+import static ru.zograr.belguschedule.ScheduleDataHelper.cleanupSection;
+import static ru.zograr.belguschedule.ScheduleDataHelper.prettifyLessonLine;
+import static ru.zograr.belguschedule.ScheduleDataHelper.splitDays;
+import static ru.zograr.belguschedule.ScheduleDataHelper.splitPairs;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
@@ -7,13 +14,10 @@ import android.app.DownloadManager;
 import android.app.TimePickerDialog;
 import android.annotation.SuppressLint;
 import android.animation.ValueAnimator;
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
-import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.content.pm.PackageInfo;
@@ -28,16 +32,14 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.provider.Settings;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
-import android.util.Base64;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.Window;
 import android.view.animation.DecelerateInterpolator;
@@ -48,12 +50,14 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.CookieManager;
+import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -73,7 +77,6 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -91,11 +94,6 @@ import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.GCMParameterSpec;
-
 public class MainActivity extends Activity {
     private static final String PREFS = "schedule_cache";
     private static final String KEY_TEXT = "last_text";
@@ -108,8 +106,6 @@ public class MainActivity extends Activity {
     private static final String DEFAULT_GROUP = "90002595";
     private static final String PLACEHOLDER_OWNER = "YOUR_GITHUB_USERNAME";
     private static final String SCHEDULE_BASE_URL = "https://bsuedu.ru/bsu/education/schedule/groups/index.php?group=";
-    private static final String TEACHERS_URL = "https://bsuedu.ru/bsu/education/schedule/teachers/";
-    private static final String AUDITORIUMS_SCHEDULE_URL = "https://bsuedu.ru/bsu/education/schedule/";
     private static final String DEKANAT_LOGIN_URL = "https://dekanat.bsuedu.ru/login/index.php";
     private static final String DEKANAT_JOURNAL_URL = "https://dekanat.bsuedu.ru/blocks/bsu_teachercab/journal_spo/";
     private static final String[][] TEACHERS_FROM_CHAT = new String[][] {
@@ -778,16 +774,9 @@ public class MainActivity extends Activity {
     private static final String KEY_UPDATE_DOWNLOAD_TAG = "update_download_tag";
     private static final String KEY_UPDATE_DOWNLOAD_URL = "update_download_url";
     private static final String KEY_UPDATE_FILE_PATH = "update_file_path";
-    private static final String KEY_DEKANAT_LOGIN = "dekanat_login";
-    private static final String KEY_DEKANAT_REMEMBER_PASSWORD = "dekanat_remember_password";
-    private static final String KEY_DEKANAT_PASSWORD_BLOB = "dekanat_password_blob";
-    private static final String DEKANAT_KEYSTORE_ALIAS = "BelGUScheduleDekanatPasswordKey";
-    private static final String KEY_DEKANAT_SESSION_TIME = "dekanat_session_time";
-    private static final long DEKANAT_SESSION_MAX_MS = 12L * 60L * 60L * 1000L;
     private static final String SUBGROUP_ALL = "all";
     private static final String SUBGROUP_1 = "1";
     private static final String SUBGROUP_2 = "2";
-    private static final int MAX_EXTRACT_ATTEMPTS = 4;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService subjectLoader = Executors.newSingleThreadExecutor();
@@ -816,11 +805,12 @@ public class MainActivity extends Activity {
     private TextView gradesSelectedSemesterView;
     private TextView gradesSelectedWeekView;
     private TextView gradesSelectionStatusView;
+    private TextView gradesSelectionMarker;
     private JSONArray gradesWeekOptions = new JSONArray();
     private String selectedGradesSemesterValue = "";
     private int gradesSelectionVersion;
     private int gradesPickerVersion;
-    private int gradesCollectionVersion;
+    private final GradesCollection<JSONArray> gradesCollection = new GradesCollection<>();
     private TextView gradesResetSelectionButton;
     private boolean gradesResetSelectionButtonVisible = false;
     private TextView gradesOpenJournalButton;
@@ -840,15 +830,16 @@ public class MainActivity extends Activity {
     private Button updateButton;
     private TextView themeToggleButton;
     private TextView settingsButton;
-    private WebView hiddenWebView;
+    private final ExecutorService groupLoader = Executors.newFixedThreadPool(2);
+    private final Handler groupCallbacks = new Handler(Looper.getMainLooper());
+    private Future<?> groupTask;
+    private GroupSchedulePage groupFallback;
     private WebView gradesWebView;
 
     private String scheduleUrl;
     private String scheduleGroup = DEFAULT_GROUP;
     private int groupRequest;
     private boolean groupLoading;
-    private boolean groupExtractScheduled;
-    private boolean groupDirectRequest;
     private Calendar selectedGroupMonday;
     private String groupDisplayedWeek = "";
     private String groupFetchWeek = "";
@@ -874,7 +865,6 @@ public class MainActivity extends Activity {
     private String themeMode = "green_light";
     private ScheduleResult currentResult;
     private long updateDownloadId = -1L;
-    private BroadcastReceiver updateDownloadReceiver;
     private AlertDialog updateProgressDialog;
     private LinearLayout updateProgressContent;
     private TextView updateProgressIcon;
@@ -882,12 +872,11 @@ public class MainActivity extends Activity {
     private TextView updateProgressDetails;
     private ProgressBar updateProgressBar;
     private Uri downloadedUpdateUri;
-    private Runnable updateProgressRunnable;
-    private boolean updateDirectDownloading = false;
-    private boolean updateCheckInFlight;
+    private UpdateState updates = new UpdateState();
+    private final Runnable updateObserver = this::observeUpdate;
     private AlertDialog updateCheckingDialog;
-    private String currentDownloadTag = "";
-    private String currentDownloadUrl = "";
+    private AlertDialog updateResultDialog;
+    private AlertDialog updateMessageDialog;
     private boolean settingsOpen = false;
     private boolean themePanelOpen = false;
     private boolean teachersPanelOpen = false;
@@ -903,6 +892,9 @@ public class MainActivity extends Activity {
     private ScrollView themeScroll;
     private View activeThemeCard;
     private final List<TeacherItem> teacherItems = new ArrayList<>();
+    private final ExecutorService catalogLoader = Executors.newSingleThreadExecutor();
+    // Only the catalog worker reads or updates this snapshot. Each roster builds on the last one.
+    private TeacherCatalog catalogOnWorker;
     private final Set<String> teacherDepartmentsLoading = new HashSet<>();
     private final Set<String> teacherDepartmentFailures = new HashSet<>();
     private static final int TEACHER_PAGE_SIZE = 40;
@@ -917,12 +909,27 @@ public class MainActivity extends Activity {
     private TextView teacherCatalogSummary;
     private EntitySchedulePage teacherSchedulePage;
     private EntitySchedulePage auditoriumSchedulePage;
+    private TeacherItem activeTeacher;
+    private String teacherStartWeek;
+    private String chosenBuilding = "", chosenRoom = "", chosenRoomUrl = "";
+    private DirectoryPicker directoryPicker;
+    private Bundle restorePicker;
+    private boolean roomFromDirectory;
+    private int restoreTeacherScroll;
+    private int restoreRoomPosition, restoreRoomOffset;
     private String teacherSearchQuery = "";
     private boolean teacherScheduleFromGroup;
+    private final Runnable filterTeachers = () -> {
+        if (teachersPanelOpen && !teacherScheduleOpen) {
+            renderTeacherList(teacherSearchQuery);
+            teacherScroll.scrollTo(0, 0);
+        }
+    };
     private String pendingGroupTeacherName;
     private ScheduleResult groupScheduleForTeacher;
-    private String activeDekanatLogin = "";
-    private String activeDekanatPassword = "";
+    private DekanatLogin activeDekanatLogin;
+    private int gradesFormVersion;
+    private Runnable gradesCollectionTimeout;
     private String selectedGradesSemester = "";
     private String selectedGradesWeek = "";
     private String gradesLoginNotice = "";
@@ -934,14 +941,6 @@ public class MainActivity extends Activity {
     private boolean manualGradesLoginPageSeen;
     private ValueAnimator backgroundBreathingAnimator;
     private ValueAnimator headerBreathingAnimator;
-    private JSONArray gradesLastRows = new JSONArray();
-    private JSONArray gradesProblemRows = new JSONArray();
-    private JSONArray gradesProblemWeeks = new JSONArray();
-    private int gradesProblemWeekIndex = 0;
-    private int gradesProblemTotalWeeks = 0;
-    private JSONArray gradesSemesterRows = new JSONArray();
-    private JSONArray gradesSemesterWeeks = new JSONArray();
-    private int gradesSemesterWeekIndex = 0;
 
     private int greenDark;
     private int green;
@@ -979,17 +978,144 @@ public class MainActivity extends Activity {
         updateDownloadId = prefs.getLong(KEY_UPDATE_DOWNLOAD_ID, -1L);
         applyPalette();
         buildUi();
-        setupWebView();
-        registerUpdateDownloadReceiver();
+        // Precompute the building index off the UI thread, before the first room tap.
+        catalogLoader.execute(AuditoriumLinks::buildings);
         DailyUpdateReceiver.scheduleDailyUpdate(this);
         ScheduleWidgetProvider.updateAllWidgets(this);
         refreshSchedule();
+        if (savedInstanceState != null) restorePanels(savedInstanceState);
+        restoreUpdates();
     }
 
     @Override
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        if (directoryPicker != null && directoryPicker.isShowing()) {
+            state.putBundle("directory_picker", directoryPicker.snapshot());
+        } else if (restorePicker != null) {
+            state.putBundle("directory_picker", restorePicker);
+        }
         if (selectedGroupMonday != null) state.putLong("group_monday", selectedGroupMonday.getTimeInMillis());
+        state.putInt("schedule_scroll", scheduleScroll.getScrollY());
+        if (settingsOpen) state.putInt("settings_scroll", scrollPosition(settingsPanelContent));
+        if (themePanelOpen) {
+            rememberThemeScroll();
+            state.putInt("palette", themeFilter.ordinal());
+            state.putIntArray("palette_scroll", themeScrollOffsets);
+        }
+        // Never put credentials, a WebView, grades or journal HTML in the instance state.
+        if (gradesPanelOpen) state.putBoolean("grades_open", true);
+        if (teachersPanelOpen) {
+            state.putString("teacher_query", teacherSearchQuery);
+            state.putString("faculty", teacherFacultyId);
+            state.putString("department", teacherDepartmentId);
+            state.putInt("teacher_count", teacherVisibleCount);
+            state.putInt("teacher_scroll", teacherScroll.getScrollY());
+            if (teacherScheduleOpen) {
+                state.putBoolean("teacher_from_group", teacherScheduleFromGroup);
+                if (activeTeacher != null) {
+                    state.putString("teacher_id", activeTeacher.id);
+                    state.putString("teacher_name", activeTeacher.name);
+                } else state.putString("teacher_pending", pendingGroupTeacherName);
+                state.putString("teacher_week", teacherSchedulePage == null ? teacherStartWeek : teacherSchedulePage.week());
+            }
+        }
+        if (auditoriumPanelOpen) {
+            state.putString("room_building", chosenBuilding);
+            state.putString("room_number", chosenRoom);
+            state.putString("room_url", chosenRoomUrl);
+            state.putBoolean("room_from_directory", roomFromDirectory);
+            if (auditoriumSchedulePage != null) {
+                state.putString("room_week", auditoriumSchedulePage.week());
+                View body = auditoriumPanelContent.getChildAt(0);
+                if (body instanceof ListView) {
+                    ListView list = (ListView) body;
+                    state.putInt("room_position", list.getFirstVisiblePosition());
+                    if (list.getChildCount() != 0) state.putInt("room_offset", list.getChildAt(0).getTop());
+                } else {
+                    state.putInt("room_position", restoreRoomPosition);
+                    state.putInt("room_offset", restoreRoomOffset);
+                }
+            }
+        }
+        if (openSubject != null && !gradesPanelOpen) {
+            state.putStringArray("subject_card", new String[]{openSubject.subject, openSubject.group,
+                    openSubject.subgroup, openSubject.date, openSubject.time});
+            state.putBoolean("subject_expanded", openSubject.expanded);
+        }
+    }
+
+    private static int scrollPosition(View content) {
+        return content != null && content.getParent() instanceof ScrollView
+                ? ((ScrollView) content.getParent()).getScrollY() : 0;
+    }
+
+    private static void restoreScroll(ScrollView scroll, int position) {
+        if (scroll != null && position > 0) scroll.post(() -> scroll.scrollTo(0, position));
+    }
+
+    private void restorePanels(Bundle state) {
+        restorePicker = state.getBundle("directory_picker");
+        restoreScroll(scheduleScroll, state.getInt("schedule_scroll"));
+        if (state.containsKey("settings_scroll")) {
+            showSettingsPanel();
+            restoreScroll((ScrollView) settingsPanelContent.getParent(), state.getInt("settings_scroll"));
+        }
+        if (state.containsKey("palette")) {
+            buildThemePanel();
+            int category = state.getInt("palette");
+            ScheduleTheme.Category[] options = ScheduleTheme.Category.values();
+            if (category >= 0 && category < options.length) themeFilter = options[category];
+            int[] offsets = state.getIntArray("palette_scroll");
+            if (offsets != null) System.arraycopy(offsets, 0, themeScrollOffsets, 0,
+                    Math.min(offsets.length, themeScrollOffsets.length));
+            refreshThemePanelContent();
+            themePanelOpen = true;
+            showPanelWithMotion(themePanel);
+        } else if (state.getBoolean("grades_open")) {
+            showGradesPanel();
+        } else if (state.containsKey("teacher_query")) {
+            teacherSearchQuery = state.getString("teacher_query", "");
+            teacherFacultyId = state.getString("faculty", "");
+            teacherDepartmentId = state.getString("department", "");
+            teacherVisibleCount = state.getInt("teacher_count", TEACHER_PAGE_SIZE);
+            restoreTeacherScroll = state.getInt("teacher_scroll");
+            String pending = state.getString("teacher_pending");
+            if (pending == null && state.getBoolean("teacher_from_group")
+                    && state.getString("teacher_id", "").startsWith("cached:")) {
+                pending = state.getString("teacher_name");
+            }
+            if (pending != null) {
+                openTeacherFromGroupSchedule(pending);
+                teacherStartWeek = state.getString("teacher_week", groupDisplayedWeek);
+            } else {
+                showTeachersPanel();
+                if (state.containsKey("teacher_id")) {
+                    teacherScheduleFromGroup = state.getBoolean("teacher_from_group");
+                    if (teacherScheduleFromGroup) groupScheduleForTeacher = currentResult;
+                    teacherStartWeek = state.getString("teacher_week");
+                    openTeacherSchedule(new TeacherItem(state.getString("teacher_id"), state.getString("teacher_name")));
+                }
+            }
+        } else if (state.containsKey("room_building")) {
+            String building = state.getString("room_building", "");
+            String room = state.getString("room_number", "");
+            String url = state.getString("room_url", "");
+            if (state.containsKey("room_week")) {
+                restoreRoomPosition = state.getInt("room_position");
+                restoreRoomOffset = state.getInt("room_offset");
+                showAuditoriumSchedulePanel(room, building, url, state.getString("room_week"),
+                        state.getBoolean("room_from_directory"));
+            } else {
+                showAuditoriumMenuPanel(building, room, url);
+            }
+        }
+        String[] subject = state.getStringArray("subject_card");
+        if (subject != null && subject.length == 5) {
+            openSubject = new SubjectCard(subject[0], subject[1], subject[2], subject[3], subject[4]);
+            openSubject.expanded = state.getBoolean("subject_expanded");
+            openSubject.show();
+        }
     }
 
     @Override
@@ -999,7 +1125,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (auditoriumPanelOpen) {
-            hideAuditoriumPanel();
+            leaveAuditorium();
             return;
         }
         if (themePanelOpen) {
@@ -1041,29 +1167,21 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (openSubject != null) openSubject.dismiss();
+        if (directoryPicker != null) directoryPicker.dismiss();
+        if (headerBreathingAnimator != null) headerBreathingAnimator.cancel();
+        if (backgroundBreathingAnimator != null) backgroundBreathingAnimator.cancel();
         subjectLoader.shutdownNow();
+        catalogLoader.shutdownNow();
         closeTeacherSchedulePage();
         closeAuditoriumSchedulePage();
-        if (hiddenWebView != null) {
-            hiddenWebView.stopLoading();
-            hiddenWebView.destroy();
-        }
+        groupLoading = false;
+        groupRequest++;
+        cancelGroupLoad();
+        groupLoader.shutdownNow();
         cancelGradesLoginCallbacks();
         discardGradesWebView();
-        if (updateProgressRunnable != null) {
-            main.removeCallbacks(updateProgressRunnable);
-            updateProgressRunnable = null;
-        }
-        if (updateDownloadReceiver != null) {
-            try {
-                unregisterReceiver(updateDownloadReceiver);
-            } catch (Exception ignored) {
-            }
-        }
-        if (updateCheckingDialog != null) {
-            updateCheckingDialog.dismiss();
-            updateCheckingDialog = null;
-        }
+        disposeUpdates();
+        main.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 
@@ -1257,9 +1375,6 @@ public class MainActivity extends Activity {
         }
         root.addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        hiddenWebView = new WebView(this);
-        hiddenWebView.setAlpha(0f);
-        root.addView(hiddenWebView, new LinearLayout.LayoutParams(1, 1));
 
         updateSubgroupUi();
     }
@@ -1844,22 +1959,8 @@ public class MainActivity extends Activity {
     }
 
     private void addPressAnimation(View view) {
-        view.setOnTouchListener((v, event) -> {
-            if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                v.animate()
-                        .scaleX(0.97f)
-                        .scaleY(0.97f)
-                        .setDuration(90)
-                        .start();
-            } else if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
-                v.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(140)
-                        .start();
-            }
-            return false;
-        });
+        view.setStateListAnimator(android.animation.AnimatorInflater.loadStateListAnimator(
+                this, R.animator.press_scale));
     }
 
     private void addModeSwitch() {
@@ -2468,17 +2569,25 @@ public class MainActivity extends Activity {
             buildGradesPanel();
         }
 
-        refreshGradesPanelContent();
         gradesPanelOpen = true;
+        if (!maybeResumeDekanatSession()) refreshGradesPanelContent();
         showPanelWithMotion(gradesPanel);
-
-        maybeResumeDekanatSession();
     }
 
 
     private void hideGradesPanel() {
         if (gradesPanel == null) return;
+        dismissGradesKeyboard();
         gradesPanelOpen = false;
+        gradesFormVersion++;
+        cancelGradesLoginCallbacks();
+        invalidateGradesRequests();
+        if (gradesLoginPhase != GradesLoginPhase.READY) {
+            activeDekanatLogin = null;
+            gradesLoginPhase = GradesLoginPhase.IDLE;
+            discardGradesWebView();
+            gradesPanelContent.removeAllViews();
+        }
         hidePanelWithMotion(gradesPanel);
     }
 
@@ -2498,7 +2607,15 @@ public class MainActivity extends Activity {
 
     private void refreshGradesPanelContent() {
         if (gradesPanel == null) return;
-
+        gradesFormVersion++;
+        // Detached child views keep their old parent, including login fields and journal rows, alive.
+        gradesResultContent = null;
+        gradesSelectedSemesterView = null;
+        gradesSelectedWeekView = null;
+        gradesSelectionStatusView = null;
+        gradesSelectionMarker = null;
+        gradesResetSelectionButton = null;
+        gradesOpenJournalButton = null;
         gradesPanel.removeAllViews();
         gradesPanel.setBackgroundColor(background);
         gradesPanel.setPadding(dp(14), dp(8), dp(14), dp(14));
@@ -2511,13 +2628,14 @@ public class MainActivity extends Activity {
 
         TextView back = new TextView(this);
         back.setText("‹");
+        back.setContentDescription("Назад из оценок");
         back.setTextColor(textMain);
         back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
         back.setGravity(Gravity.CENTER);
         back.setTypeface(Typeface.DEFAULT_BOLD);
         back.setBackground(pillBackground(greenSoft, border));
         back.setOnClickListener(v -> hideGradesPanel());
-        top.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        top.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
         TextView title = new TextView(this);
         title.setText("Оценки");
@@ -2699,9 +2817,7 @@ public class MainActivity extends Activity {
                 border
         };
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            checkBox.setButtonTintList(new android.content.res.ColorStateList(states, colors));
-        }
+        checkBox.setButtonTintList(new android.content.res.ColorStateList(states, colors));
     }
 
 
@@ -2781,13 +2897,12 @@ public class MainActivity extends Activity {
         statusCard.addView(row);
 
         TextView dot = new TextView(this);
-        dot.setText(gradesJournalReady ? "✓" : "!");
+        dot.setText(gradesJournalReady ? "✓" : "…");
         dot.setTextColor(Color.WHITE);
         dot.setTextSize(14);
         dot.setTypeface(Typeface.DEFAULT_BOLD);
         dot.setGravity(Gravity.CENTER);
-        dot.setBackground(pillBackground(gradesJournalReady ? green : Color.rgb(198, 80, 72),
-                gradesJournalReady ? green : Color.rgb(198, 80, 72)));
+        dot.setBackground(pillBackground(green, green));
         LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(30), dp(30));
         dotParams.setMargins(0, 0, dp(10), 0);
         row.addView(dot, dotParams);
@@ -2825,25 +2940,32 @@ public class MainActivity extends Activity {
     }
 
 
-    private void maybeResumeDekanatSession() {
-        if (gradesLoginPhase != GradesLoginPhase.IDLE || !gradesLoginNotice.isEmpty()) return;
-        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        long lastSession = prefs.getLong(KEY_DEKANAT_SESSION_TIME, 0L);
-        long age = System.currentTimeMillis() - lastSession;
-        if (lastSession > 0 && age >= 0 && age < DEKANAT_SESSION_MAX_MS) {
-            startDekanatLogin(prefs.getString(KEY_DEKANAT_LOGIN, ""), loadDekanatSavedPassword(), true);
-        }
+    private DekanatAccountStore dekanatStore() {
+        return new DekanatAccountStore(getSharedPreferences(PREFS, MODE_PRIVATE));
+    }
+
+    private boolean maybeResumeDekanatSession() {
+        if (gradesLoginPhase != GradesLoginPhase.IDLE || !gradesLoginNotice.isEmpty()
+                || !dekanatStore().canResume()) return false;
+        // Check the existing session first. Decrypt only if the site asks for a password.
+        startDekanatLogin(null);
+        return true;
     }
 
     private void addGradesLoginForm() {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (gradesLoginPhase == GradesLoginPhase.MANUAL) {
+            addCancelGradesLogin();
+            attachGradesWebView(dp(520));
+            return;
+        }
 
         if (!gradesLoginNotice.trim().isEmpty()) {
             LinearLayout notice = settingsCard();
             notice.setOrientation(LinearLayout.VERTICAL);
             notice.setPadding(dp(14), dp(13), dp(14), dp(13));
 
-            notice.addView(gradesHintHeader("Нужно войти заново", "сессия"));
+            notice.addView(gradesHintHeader("Не удалось открыть журнал", "Деканат"));
 
             TextView noticeText = new TextView(this);
             noticeText.setText(gradesLoginNotice);
@@ -2866,7 +2988,7 @@ public class MainActivity extends Activity {
             info.addView(gradesHintHeader("Вход в личный кабинет", "подсказка"));
 
             TextView note = new TextView(this);
-            note.setText("Если включить «Запомнить пароль», приложение сохранит его на телефоне в зашифрованном виде.");
+            note.setText("Если включить «Запомнить вход», после успешного входа приложение зашифрует логин и пароль и сохранит их на телефоне.");
             note.setTextColor(textMuted);
             note.setTextSize(13);
             note.setLineSpacing(dp(2), 1.0f);
@@ -2880,7 +3002,6 @@ public class MainActivity extends Activity {
         }
 
         EditText loginInput = gradesInput("Логин", false);
-        loginInput.setText(prefs.getString(KEY_DEKANAT_LOGIN, ""));
         if (Build.VERSION.SDK_INT >= 26) {
             loginInput.setAutofillHints(View.AUTOFILL_HINT_USERNAME);
             loginInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
@@ -2888,10 +3009,6 @@ public class MainActivity extends Activity {
         addGradesView(loginInput, 8);
 
         EditText passwordInput = gradesInput("Пароль", true);
-        String savedPassword = loadDekanatSavedPassword();
-        if (!savedPassword.isEmpty()) {
-            passwordInput.setText(savedPassword);
-        }
         if (Build.VERSION.SDK_INT >= 26) {
             passwordInput.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
             passwordInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
@@ -2899,44 +3016,29 @@ public class MainActivity extends Activity {
         addGradesView(passwordInput, 8);
 
         CheckBox rememberPasswordCheck = new CheckBox(this);
-        rememberPasswordCheck.setText("Запомнить пароль на этом устройстве");
+        rememberPasswordCheck.setText("Запомнить вход на этом устройстве");
         rememberPasswordCheck.setTextColor(textMain);
         rememberPasswordCheck.setTextSize(14);
-        rememberPasswordCheck.setChecked(prefs.getBoolean(KEY_DEKANAT_REMEMBER_PASSWORD, false) && !savedPassword.isEmpty());
         rememberPasswordCheck.setPadding(dp(4), 0, dp(4), dp(6));
         applyThemeCheckBoxTint(rememberPasswordCheck);
         addGradesView(rememberPasswordCheck, 8);
 
-        TextView loginButton = gradesBigButton(savedPassword.isEmpty()
-                ? "Войти в журнал СПО"
-                : "Войти сохранённым паролем");
+        TextView loginButton = gradesBigButton("Войти в журнал СПО");
         loginButton.setOnClickListener(v -> {
             String login = loginInput.getText() == null ? "" : loginInput.getText().toString().trim();
             String password = passwordInput.getText() == null ? "" : passwordInput.getText().toString();
 
             if (login.isEmpty() || password.isEmpty()) {
-                Toast.makeText(this, "Введи логин и пароль", Toast.LENGTH_SHORT).show();
+                EditText missing = login.isEmpty() ? loginInput : passwordInput;
+                missing.requestFocus();
+                missing.setError(login.isEmpty() ? "Введи логин" : "Введи пароль");
                 return;
             }
 
-            String previousLogin = prefs.getString(KEY_DEKANAT_LOGIN, "");
-
-            prefs.edit()
-                    .putString(KEY_DEKANAT_LOGIN, login)
-                    .putBoolean(KEY_DEKANAT_REMEMBER_PASSWORD, rememberPasswordCheck.isChecked())
-                    .apply();
-
-            if (rememberPasswordCheck.isChecked()) {
-                saveDekanatPassword(password);
-            } else {
-                clearDekanatSavedPassword();
-            }
-
-            // Не очищаем cookies перед обычным входом: сайт БелГУ часто использует их для SSO,
-            // и очистка приводила к ситуации, когда первый вход только создавал сессию,
-            // а журнал открывался со второго раза.
-            startDekanatLogin(login, password, previousLogin.isEmpty() || previousLogin.equals(login));
+            startDekanatLogin(new DekanatLogin(login, password, rememberPasswordCheck.isChecked()));
         });
+        passwordInput.setOnEditorActionListener((view, action, event) ->
+                action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE && loginButton.performClick());
         addGradesView(loginButton, 12);
 
         TextView manualButton = gradesSmallButton("Открыть сайт вручную");
@@ -2947,101 +3049,115 @@ public class MainActivity extends Activity {
         gradesResultContent.setOrientation(LinearLayout.VERTICAL);
         addGradesView(gradesResultContent, 0);
 
-        if (gradesLoginPhase == GradesLoginPhase.MANUAL) {
-            attachGradesWebView(dp(520));
-        }
+        DekanatAccountStore store = dekanatStore();
+        if (!store.hasStoredData()) return;
+        TextView forget = gradesSmallButton("Удалить сохранённый вход");
+        forget.setOnClickListener(v -> {
+            gradesFormVersion++;
+            loginInput.setText("");
+            passwordInput.setText("");
+            rememberPasswordCheck.setChecked(false);
+            forget.setVisibility(View.GONE);
+            store.endSession();
+            DekanatAccountStore.IO.execute(store::forget);
+            clearDekanatSession(() -> {});
+            addGradesMessage("Данные удалены", "Для следующего входа введи логин и пароль.");
+        });
+        addGradesView(forget, 8);
+        if (!store.remembered()) return;
+        int form = gradesFormVersion;
+        TextWatcher edited = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
+                if (form == gradesFormVersion) gradesFormVersion++;
+            }
+            @Override public void afterTextChanged(Editable value) {}
+        };
+        loginInput.addTextChangedListener(edited);
+        passwordInput.addTextChangedListener(edited);
+        readDekanatAccount(account -> {
+            loginInput.removeTextChangedListener(edited);
+            passwordInput.removeTextChangedListener(edited);
+            if (form != gradesFormVersion || gradesLoginPhase != GradesLoginPhase.IDLE
+                    || loginInput.length() != 0 || passwordInput.length() != 0
+                    || rememberPasswordCheck.isChecked()) return;
+            if (account == null) {
+                addGradesMessage("Сохранённый вход недоступен", "Введи логин и пароль вручную.");
+                return;
+            }
+            loginInput.setText(account.login);
+            passwordInput.setText(account.password);
+            rememberPasswordCheck.setChecked(true);
+            loginInput.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable text) {
+                    loginInput.removeTextChangedListener(this);
+                    if (account.password.contentEquals(passwordInput.getText())) passwordInput.setText("");
+                    rememberPasswordCheck.setChecked(false);
+                }
+            });
+        });
     }
 
-
-
-
-
-
-
-    private void saveDekanatPassword(String password) {
-        if (password == null || password.isEmpty()) {
-            clearDekanatSavedPassword();
-            return;
-        }
-
-        try {
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, getDekanatSecretKey());
-
-            byte[] iv = cipher.getIV();
-            byte[] encrypted = cipher.doFinal(password.getBytes(StandardCharsets.UTF_8));
-
-            String payload = Base64.encodeToString(iv, Base64.NO_WRAP)
-                    + "."
-                    + Base64.encodeToString(encrypted, Base64.NO_WRAP);
-
-            getSharedPreferences(PREFS, MODE_PRIVATE)
-                    .edit()
-                    .putString(KEY_DEKANAT_PASSWORD_BLOB, payload)
-                    .putBoolean(KEY_DEKANAT_REMEMBER_PASSWORD, true)
-                    .apply();
-        } catch (Exception e) {
-            Toast.makeText(this, "Не удалось сохранить пароль защищённо", Toast.LENGTH_LONG).show();
-            clearDekanatSavedPassword();
-        }
+    private void readDekanatAccount(android.webkit.ValueCallback<DekanatLogin> callback) {
+        DekanatAccountStore store = dekanatStore();
+        DekanatAccountStore.IO.execute(() -> {
+            DekanatLogin account;
+            try {
+                account = store.read();
+            } catch (Exception unavailable) {
+                // A temporarily locked keystore must not erase a valid encrypted login.
+                account = null;
+            }
+            DekanatLogin result = account;
+            main.post(() -> {
+                if (gradesPanelOpen && !isDestroyed() && !isFinishing()) callback.onReceiveValue(result);
+            });
+        });
     }
 
-    private String loadDekanatSavedPassword() {
-        try {
-            String payload = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_DEKANAT_PASSWORD_BLOB, "");
-            if (payload == null || payload.trim().isEmpty() || !payload.contains(".")) return "";
-
-            String[] parts = payload.split("\\.", 2);
-            byte[] iv = Base64.decode(parts[0], Base64.NO_WRAP);
-            byte[] encrypted = Base64.decode(parts[1], Base64.NO_WRAP);
-
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, getDekanatSecretKey(), new GCMParameterSpec(128, iv));
-
-            byte[] decrypted = cipher.doFinal(encrypted);
-            return new String(decrypted, StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            clearDekanatSavedPassword();
-            return "";
-        }
+    private void onDekanatJournalOpened(DekanatLogin account, boolean resumed) {
+        DekanatAccountStore store = dekanatStore();
+        long session = store.sessionRevision();
+        int version = gradesNavigationVersion;
+        DekanatAccountStore.IO.execute(() -> {
+            boolean authenticated = false;
+            if (account != null) {
+                if (account.remember) {
+                    try {
+                        store.save(account);
+                        authenticated = true;
+                    } catch (Exception unavailable) {
+                        main.post(() -> {
+                            if (isDestroyed() || isFinishing() || !gradesPanelOpen
+                                    || version != gradesNavigationVersion) return;
+                            Toast.makeText(this, "Не удалось сохранить вход на устройстве", Toast.LENGTH_LONG).show();
+                        });
+                    }
+                } else {
+                    store.forget();
+                }
+            }
+            store.journalOpened(session, authenticated || resumed);
+            CookieManager.getInstance().flush();
+        });
     }
 
-    private void clearDekanatSavedPassword() {
-        getSharedPreferences(PREFS, MODE_PRIVATE)
-                .edit()
-                .remove(KEY_DEKANAT_PASSWORD_BLOB)
-                .putBoolean(KEY_DEKANAT_REMEMBER_PASSWORD, false)
-                .apply();
-    }
-
-    private SecretKey getDekanatSecretKey() throws Exception {
-        KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
-        keyStore.load(null);
-
-        if (!keyStore.containsAlias(DEKANAT_KEYSTORE_ALIAS)) {
-            KeyGenerator keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-            KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
-                    DEKANAT_KEYSTORE_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setRandomizedEncryptionRequired(true)
-                    .build();
-            keyGenerator.init(spec);
-            keyGenerator.generateKey();
-        }
-
-        KeyStore.Entry entry = keyStore.getEntry(DEKANAT_KEYSTORE_ALIAS, null);
-        if (!(entry instanceof KeyStore.SecretKeyEntry)) {
-            throw new Exception("Keystore key is not SecretKeyEntry");
-        }
-
-        return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+    private void addCancelGradesLogin() {
+        TextView cancel = gradesSmallButton("Отменить вход");
+        cancel.setOnClickListener(v -> failGradesLogin(""));
+        addGradesView(cancel, 10);
     }
 
     private EditText gradesInput(String hint, boolean password) {
         EditText input = new EditText(this);
         input.setSingleLine(true);
+        input.setSaveEnabled(false);
+        input.setMinHeight(dp(48));
+        input.setImeOptions((password ? android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                : android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         input.setHint(hint);
         input.setTextColor(textMain);
         input.setHintTextColor(textMuted);
@@ -3059,6 +3175,11 @@ public class MainActivity extends Activity {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
 
         addGradesJournalStatusCard();
+        if (!gradesJournalReady) {
+            addCancelGradesLogin();
+            attachGradesWebView(gradesJournalVisible ? dp(520) : dp(1));
+            return;
+        }
 
         if (!prefs.getBoolean("grades_tools_hint_hidden", false)) {
             LinearLayout warning = settingsCard();
@@ -3068,7 +3189,7 @@ public class MainActivity extends Activity {
             warning.addView(gradesHintHeader("Журнал СПО", "инструкция"));
 
             TextView sub = new TextView(this);
-            sub.setText("Для обычного просмотра выбери семестр и неделю. После сбора оценок можно отдельно открыть список двоек и Н/НН — без повторного кривого парсинга.");
+            sub.setText("Выбери семестр и неделю, затем нажми «Собрать оценки». В списке можно отдельно посмотреть двойки и пропуски.");
             sub.setTextColor(textMuted);
             sub.setTextSize(13);
             sub.setLineSpacing(dp(2), 1.0f);
@@ -3095,7 +3216,7 @@ public class MainActivity extends Activity {
         actionsCard.addView(actionsTitle);
 
         TextView actionsHint = new TextView(this);
-        actionsHint.setText("Семестр и неделю выбирай в блоке «Выбрано сейчас». Здесь остались только действия с журналом.");
+        actionsHint.setText("Если таблица не загрузилась, открой журнал и проверь данные на сайте БелГУ.");
         actionsHint.setTextColor(textMuted);
         actionsHint.setTextSize(12);
         actionsHint.setLineSpacing(dp(2), 1.0f);
@@ -3136,7 +3257,7 @@ public class MainActivity extends Activity {
         gradesResultContent = new LinearLayout(this);
         gradesResultContent.setOrientation(LinearLayout.VERTICAL);
         addGradesView(gradesResultContent, 0);
-
+        if (gradesCollection.last() != null) showGradesRows(gradesCollection.last());
     }
     private TextView gradesBigButton(String text) {
         TextView button = new TextView(this);
@@ -3213,14 +3334,19 @@ public class MainActivity extends Activity {
     }
 
     private void discardGradesWebView() {
+        gradesFormVersion++;
+        activeDekanatLogin = null;
+        invalidateGradesRequests();
         WebView view = gradesWebView;
-        gradesWebView = null;
         if (view == null) return;
-        ViewParent parent = view.getParent();
-        if (parent instanceof android.view.ViewGroup) {
-            ((android.view.ViewGroup) parent).removeView(view);
-        }
+        gradesWebView = null;
         view.stopLoading();
+        destroyGradesView(view);
+    }
+
+    private void destroyGradesView(WebView view) {
+        ViewParent parent = view.getParent();
+        if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(view);
         view.destroy();
     }
 
@@ -3242,6 +3368,11 @@ public class MainActivity extends Activity {
 
         gradesWebView.setWebViewClient(new WebViewClient() {
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return LoginPresentation.optionalButton(request);
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return request != null && request.isForMainFrame()
                         && tryReloadDekanatAsHttps(view, request.getUrl().toString());
@@ -3258,6 +3389,22 @@ public class MainActivity extends Activity {
                 if (view == gradesWebView) {
                     gradesNavigationVersion++;
                     cancelGradesNavigationProbe();
+                    invalidateGradesRequests();
+                    if (gradesLoginPhase == GradesLoginPhase.MANUAL && gradesLoginTimeout == null) {
+                        startGradesLoginTimeout(view);
+                    }
+                    if (gradesLoginPhase == GradesLoginPhase.READY) {
+                        gradesLoginPhase = GradesLoginPhase.JOURNAL;
+                        gradesJournalReady = false;
+                        gradesLoggedIn = false;
+                        clearGradesSelection();
+                        if (!gradesPanelOpen) {
+                            failGradesLogin("");
+                            return;
+                        }
+                        startGradesLoginTimeout(view);
+                        refreshGradesPanelContent();
+                    }
                 }
             }
 
@@ -3269,24 +3416,40 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                if (view == gradesWebView) {
+                    gradesWebView = null;
+                    destroyGradesView(view);
+                    if (!isFinishing() && !isDestroyed()) {
+                        failGradesLogin("Android закрыл страницу журнала. Открой её ещё раз.");
+                    }
+                }
+                return true;
+            }
+
+            @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 super.onReceivedError(view, request, error);
-                if (view != gradesWebView || request == null || !request.isForMainFrame()) return;
+                if (!isCurrentGradesRequest(view, request)) return;
                 if (tryReloadDekanatAsHttps(view, request.getUrl().toString())) return;
-                String description = error == null ? "" : String.valueOf(error.getDescription());
-                failGradesLogin("Не удалось открыть Деканат БелГУ." +
-                        (description.isEmpty() ? "" : "\n" + description));
+                failGradesLogin("Не удалось подключиться к Деканату БелГУ. Проверь интернет и повтори вход.");
             }
 
             @Override
             public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
                 super.onReceivedHttpError(view, request, response);
-                if (view == gradesWebView && request != null && request.isForMainFrame()
+                if (isCurrentGradesRequest(view, request)
                         && response != null && response.getStatusCode() >= 400) {
                     failGradesLogin("Деканат БелГУ вернул ошибку HTTP " + response.getStatusCode() + ".");
                 }
             }
         });
+    }
+
+    private boolean isCurrentGradesRequest(WebView view, WebResourceRequest request) {
+        if (view != gradesWebView || request == null || !request.isForMainFrame()) return false;
+        String current = view.getUrl();
+        return current == null || current.equals(request.getUrl().toString());
     }
 
     private void attachGradesWebView(int heightPx) {
@@ -3303,7 +3466,10 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, heightPx);
         params.setMargins(0, 0, 0, dp(10));
         gradesWebView.setBackground(locationBackground(cardSurface, border));
-        gradesWebView.setAlpha(heightPx <= dp(2) ? 0.01f : 1.0f);
+        boolean hidden = heightPx <= dp(2);
+        gradesWebView.setAlpha(hidden ? 0.01f : 1.0f);
+        gradesWebView.setImportantForAccessibility(hidden
+                ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         gradesPanelContent.addView(gradesWebView, params);
     }
     private boolean isOpeningGradesJournal() {
@@ -3322,23 +3488,23 @@ public class MainActivity extends Activity {
         focus.clearFocus();
     }
 
-    private void startDekanatLogin(String login, String password, boolean reuseSession) {
+    private void startDekanatLogin(DekanatLogin account) {
         if (isOpeningGradesJournal()) return;
+        if (account != null) dekanatStore().endSession();
         dismissGradesKeyboard();
         cancelGradesLoginCallbacks();
         discardGradesWebView();
-        activeDekanatLogin = login == null ? "" : login.trim();
-        activeDekanatPassword = password == null ? "" : password;
+        activeDekanatLogin = account;
         gradesLoginNotice = "";
         gradesLoggedIn = false;
         gradesJournalReady = false;
         gradesJournalVisible = false;
-        gradesLoginPhase = reuseSession ? GradesLoginPhase.COOKIE : GradesLoginPhase.FORM;
+        gradesLoginPhase = account == null ? GradesLoginPhase.COOKIE : GradesLoginPhase.FORM;
         clearGradesSelection();
         refreshGradesPanelContent();
         WebView view = gradesWebView;
         startGradesLoginTimeout(view);
-        if (reuseSession) {
+        if (account == null) {
             view.loadUrl(DEKANAT_JOURNAL_URL);
         } else {
             clearDekanatSession(() -> {
@@ -3350,11 +3516,10 @@ public class MainActivity extends Activity {
     }
 
     private void startManualDekanatLogin() {
+        dekanatStore().endSession();
         dismissGradesKeyboard();
         cancelGradesLoginCallbacks();
         discardGradesWebView();
-        activeDekanatLogin = "";
-        activeDekanatPassword = "";
         gradesLoginNotice = "";
         gradesLoggedIn = false;
         gradesJournalReady = false;
@@ -3363,6 +3528,7 @@ public class MainActivity extends Activity {
         gradesLoginPhase = GradesLoginPhase.MANUAL;
         clearGradesSelection();
         refreshGradesPanelContent();
+        startGradesLoginTimeout(gradesWebView);
         gradesWebView.loadUrl(DEKANAT_JOURNAL_URL);
     }
 
@@ -3373,10 +3539,8 @@ public class MainActivity extends Activity {
         gradesJournalReady = false;
         gradesJournalVisible = false;
         gradesLoginNotice = "";
-        activeDekanatLogin = "";
-        activeDekanatPassword = "";
         clearGradesSelection();
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_DEKANAT_SESSION_TIME).apply();
+        dekanatStore().endSession();
         gradesLoginPhase = GradesLoginPhase.FORM;
         refreshGradesPanelContent();
         WebView resettingView = gradesWebView;
@@ -3391,8 +3555,9 @@ public class MainActivity extends Activity {
 
     private void clearDekanatSession(Runnable finished) {
         CookieManager manager = CookieManager.getInstance();
-        manager.removeAllCookies(removed -> {
-            manager.flush();
+        // Other WebViews share this cookie jar on older Android versions.
+        manager.setCookie(DEKANAT_LOGIN_URL, "MoodleSession=; Path=/; Max-Age=0; Secure; HttpOnly", removed -> {
+            DekanatAccountStore.IO.execute(manager::flush);
             finished.run();
         });
     }
@@ -3400,7 +3565,7 @@ public class MainActivity extends Activity {
     private void startGradesLoginTimeout(WebView view) {
         if (gradesLoginTimeout != null) main.removeCallbacks(gradesLoginTimeout);
         gradesLoginTimeout = () -> {
-            if (view == gradesWebView && isOpeningGradesJournal()) {
+            if (view == gradesWebView && (isOpeningGradesJournal() || gradesLoginPhase == GradesLoginPhase.MANUAL)) {
                 failGradesLogin("Деканат БелГУ не ответил вовремя. Можно открыть сайт вручную.");
             }
         };
@@ -3423,7 +3588,8 @@ public class MainActivity extends Activity {
     }
 
     private boolean isCurrentGradesPage(WebView view, int version) {
-        return view == gradesWebView && version == gradesNavigationVersion;
+        return gradesPanelOpen && !isDestroyed() && !isFinishing() && view != null
+                && view == gradesWebView && version == gradesNavigationVersion;
     }
 
     private void scheduleGradesNavigationProbe(WebView view, int version, Runnable probe, long delay) {
@@ -3439,8 +3605,8 @@ public class MainActivity extends Activity {
         if (gradesLoginPhase == GradesLoginPhase.IDLE) return;
         cancelGradesLoginCallbacks();
         gradesNavigationVersion++;
-        activeDekanatLogin = "";
-        activeDekanatPassword = "";
+        discardGradesWebView();
+        clearGradesSelection();
         gradesLoginPhase = GradesLoginPhase.IDLE;
         gradesLoggedIn = false;
         gradesJournalReady = false;
@@ -3451,7 +3617,7 @@ public class MainActivity extends Activity {
 
     private void handleGradesPage(WebView view, String url) {
         GradesLoginPhase phase = gradesLoginPhase;
-        if (phase == GradesLoginPhase.IDLE) return;
+        if (phase == GradesLoginPhase.IDLE || !gradesPanelOpen) return;
         int version = gradesNavigationVersion;
         if (isDekanatJournalPage(url)) {
             if (phase != GradesLoginPhase.READY) {
@@ -3463,11 +3629,24 @@ public class MainActivity extends Activity {
         if (isDekanatLoginPage(url)) {
             if (phase == GradesLoginPhase.MANUAL) {
                 manualGradesLoginPageSeen = true;
+                cancelGradesLoginCallbacks();
                 return;
             }
-            if ((phase == GradesLoginPhase.COOKIE || phase == GradesLoginPhase.FORM)
-                    && !activeDekanatLogin.isEmpty() && !activeDekanatPassword.isEmpty()) {
-                gradesLoginPhase = GradesLoginPhase.FORM;
+            if (phase == GradesLoginPhase.COOKIE) {
+                readDekanatAccount(account -> {
+                    if (!isCurrentGradesPage(view, version) || gradesLoginPhase != GradesLoginPhase.COOKIE
+                            || !isDekanatLoginPage(view.getUrl())) return;
+                    if (account == null) {
+                        failGradesLogin("Сессия истекла. Введи логин и пароль вручную.");
+                        return;
+                    }
+                    activeDekanatLogin = account;
+                    gradesLoginPhase = GradesLoginPhase.FORM;
+                    injectDekanatLogin(view, version, 0);
+                });
+                return;
+            }
+            if (phase == GradesLoginPhase.FORM && activeDekanatLogin != null) {
                 scheduleGradesNavigationProbe(view, version, () -> injectDekanatLogin(view, version, 0), 100);
                 return;
             }
@@ -3480,6 +3659,7 @@ public class MainActivity extends Activity {
             return;
         }
 
+        if (phase == GradesLoginPhase.MANUAL) cancelGradesLoginCallbacks();
         if (!isTrustedDekanatUrl(url)) {
             if (phase != GradesLoginPhase.MANUAL && !url.startsWith("about:")) {
                 failGradesLogin("Деканат открыл другую страницу. При необходимости войди на сайте вручную.");
@@ -3492,14 +3672,16 @@ public class MainActivity extends Activity {
             gradesLoginPhase = GradesLoginPhase.JOURNAL;
             startGradesLoginTimeout(view);
             view.loadUrl(DEKANAT_JOURNAL_URL);
-        } else if (phase == GradesLoginPhase.COOKIE || phase == GradesLoginPhase.JOURNAL) {
+        } else if (phase == GradesLoginPhase.COOKIE || phase == GradesLoginPhase.JOURNAL
+                || phase == GradesLoginPhase.FORM) {
             failGradesLogin("Деканат не открыл журнал СПО. Попробуй войти вручную.");
         }
     }
 
     private void injectDekanatLogin(WebView view, int version, int attempt) {
+        DekanatLogin account = activeDekanatLogin;
         if (!isCurrentGradesPage(view, version) || gradesLoginPhase != GradesLoginPhase.FORM
-                || !isDekanatLoginPage(view.getUrl())) return;
+                || account == null || !isDekanatLoginPage(view.getUrl())) return;
 
         String script = "(function(){" +
                 "if(location.origin!=='https://dekanat.bsuedu.ru'||location.pathname!=='/login/index.php')return false;" +
@@ -3512,8 +3694,8 @@ public class MainActivity extends Activity {
                 "if(!user||!pass||user.disabled||pass.disabled)return false;" +
                 "var button=form.querySelector('#loginbtn');" +
                 "if(!button||button.form!==form||button.disabled||button.hasAttribute('formaction')||button.hasAttribute('formmethod'))return false;" +
-                "user.value=" + jsQuote(activeDekanatLogin) + ";" +
-                "pass.value=" + jsQuote(activeDekanatPassword) + ";" +
+                "user.value=" + jsQuote(account.login) + ";" +
+                "pass.value=" + jsQuote(account.password) + ";" +
                 "button.click();" +
                 "return true;" +
                 "})()";
@@ -3521,6 +3703,8 @@ public class MainActivity extends Activity {
         // Navigation can start before the JavaScript callback returns.
         gradesLoginPhase = GradesLoginPhase.SUBMITTED;
         view.evaluateJavascript(script, result -> {
+            if (view != gradesWebView || account != activeDekanatLogin) return;
+            if ("true".equals(result)) account.submitted();
             if (!isCurrentGradesPage(view, version) || gradesLoginPhase != GradesLoginPhase.SUBMITTED) return;
             if ("true".equals(result)) {
                 scheduleGradesNavigationProbe(view, version,
@@ -3580,7 +3764,12 @@ public class MainActivity extends Activity {
     private void showGradesPeriodPicker(WebView view, int navigation, int picker, boolean semester, JSONArray options) {
         String[] labels = new String[options.length()];
         for (int i = 0; i < labels.length; i++) {
-            labels[i] = options.optJSONObject(i).optString("text");
+            JSONObject option = options.optJSONObject(i);
+            if (option == null || option.optString("text").trim().isEmpty()) {
+                Toast.makeText(this, "Не удалось прочитать список. Повтори попытку.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            labels[i] = option.optString("text");
         }
         appAlert()
                 .setTitle(semester ? "Выбери семестр" : "Выбери неделю")
@@ -3588,7 +3777,16 @@ public class MainActivity extends Activity {
                     if (!isCurrentGradesPage(view, navigation) || !gradesPanelOpen || picker != gradesPickerVersion) return;
                     JSONObject option = options.optJSONObject(which);
                     int selection = ++gradesSelectionVersion;
-                    gradesCollectionVersion++;
+                    cancelGradesCollection();
+                    selectedGradesWeek = "";
+                    gradesCollection.begin();
+                    if (semester) {
+                        selectedGradesSemester = "";
+                        selectedGradesSemesterValue = "";
+                        gradesWeekOptions = new JSONArray();
+                    }
+                    refreshGradesSelectionViews();
+                    gradesResultContent.removeAllViews();
                     applyGradesPeriod(view, navigation, selection, semester,
                             option.optString("value"), labels[which], 0);
                 })
@@ -3609,7 +3807,6 @@ public class MainActivity extends Activity {
                 } else {
                     selectedGradesWeek = label;
                 }
-                gradesLastRows = new JSONArray();
                 refreshGradesSelectionViews();
                 addGradesMessage(semester ? "Семестр выбран" : "Неделя выбрана",
                         semester ? "Теперь выбери неделю." : "Нажми «Собрать оценки», чтобы прочитать таблицу.");
@@ -3633,18 +3830,20 @@ public class MainActivity extends Activity {
     private void waitGradesJournalControls(WebView view, int version, int attempt) {
         if (!isCurrentGradesPage(view, version) || !isDekanatJournalPage(view.getUrl())) return;
         view.evaluateJavascript(buildGetSemesterOptionsScript(), value -> {
-            if (!isCurrentGradesPage(view, version) || gradesLoginPhase == GradesLoginPhase.IDLE) return;
+            if (!isCurrentGradesPage(view, version) || !isDekanatJournalPage(view.getUrl())
+                    || gradesLoginPhase == GradesLoginPhase.IDLE || gradesLoginPhase == GradesLoginPhase.READY) return;
             if (readGradesJsonArray(value).length() > 0) {
+                if (activeDekanatLogin != null && !activeDekanatLogin.confirmJournal()) {
+                    failGradesLogin("Деканат открыл другую сессию. Войди на сайте вручную.");
+                    return;
+                }
                 cancelGradesLoginCallbacks();
+                onDekanatJournalOpened(activeDekanatLogin, gradesLoginPhase == GradesLoginPhase.COOKIE);
                 gradesLoginPhase = GradesLoginPhase.READY;
                 gradesLoggedIn = true;
                 gradesJournalReady = true;
                 gradesLoginNotice = "";
-                activeDekanatLogin = "";
-                activeDekanatPassword = "";
-                CookieManager.getInstance().flush();
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                        .putLong(KEY_DEKANAT_SESSION_TIME, System.currentTimeMillis()).apply();
+                activeDekanatLogin = null;
                 if (gradesPanelOpen) refreshGradesPanelContent();
                 return;
             }
@@ -3652,6 +3851,12 @@ public class MainActivity extends Activity {
             if (attempt < 16) {
                 scheduleGradesNavigationProbe(view, version,
                         () -> waitGradesJournalControls(view, version, attempt + 1), 650);
+            } else if (gradesJournalVisible && activeDekanatLogin == null) {
+                // A manual login should still leave the website usable if its controls change.
+                cancelGradesLoginCallbacks();
+                gradesLoginPhase = GradesLoginPhase.MANUAL;
+                Toast.makeText(this, "Список семестров недоступен. Можно пользоваться сайтом вручную.",
+                        Toast.LENGTH_LONG).show();
             } else {
                 failGradesLogin("Деканат загрузился, но список семестров не появился. Проверь сайт вручную.");
             }
@@ -3669,7 +3874,7 @@ public class MainActivity extends Activity {
 
     private String gradesPeriodSelectors() {
         return "function txt(o){return (o.textContent||'').replace(/\\s+/g,' ').trim();}" +
-                "var date=/\\d{1,2}[.\\/]\\d{1,2}[.\\/]\\d{2,4}/g;" +
+                "var date=/\\d{1,2}[.\\/]\\d{1,2}[.\\/](?:\\d{4}|\\d{2})(?!\\d)/g;" +
                 "function journalOption(o,semester){" +
                 "var t=txt(o).toLowerCase();if(o.disabled||!t||/^выбер/.test(t))return false;" +
                 "return semester?/^(?:семестр\\s*)?[1-8](?:\\s*семестр)?$/.test(t)" +
@@ -3699,6 +3904,7 @@ public class MainActivity extends Activity {
 
     private String buildGradesPeriodOptionsScript(boolean semester) {
         return "(function(){" + gradesPeriodSelectors() +
+                "if(document.querySelector('form#login,input[type=password]'))return '[]';" +
                 "var semester=" + semester + ";var select=control(semester);if(!select)return '[]';" +
                 "return JSON.stringify([].slice.call(select.options).map(function(o,i){" +
                 "return journalOption(o,semester)?{text:txt(o),value:o.value,index:i}:null;" +
@@ -3712,352 +3918,15 @@ public class MainActivity extends Activity {
                 "var choices=[].slice.call(select.options).filter(function(o){return journalOption(o,semester);});" +
                 "var option=choices.find(function(o){return o.value===value&&txt(o)===label;})" +
                 "||choices.find(function(o){return txt(o)===label;});if(!option)return false;" +
+                "if(select.selectedIndex!==option.index){" +
+                "var oldRows=new WeakMap();[].forEach.call(document.querySelectorAll('tr'),function(row){" +
+                "oldRows.set(row,{text:txt(row),first:row.firstElementChild});});" +
+                "document.__belguPreviousRows=oldRows;}" +
                 "select.selectedIndex=option.index;" +
                 "select.dispatchEvent(new Event('change',{bubbles:true}));return true;" +
                 "})()";
     }
 
-    private void collectAllGradeProblems() {
-        ensureGradesWebView();
-
-        gradesProblemRows = new JSONArray();
-        gradesProblemWeeks = new JSONArray();
-        gradesProblemWeekIndex = 0;
-        gradesProblemTotalWeeks = 0;
-
-        addGradesMessage("Собираю проблемы", "Ищу все недели выбранного семестра и собираю двойки, Н и НН...");
-
-        gradesWebView.evaluateJavascript(buildGetWeekOptionsScript(), value -> {
-            try {
-                String jsonString = new JSONArray("[" + value + "]").getString(0);
-                JSONArray options = new JSONArray(jsonString);
-
-                if (options.length() == 0) {
-                    addGradesMessage("Недели не найдены",
-                            "Сначала выбери семестр. Если семестр уже выбран — подожди пару секунд и нажми кнопку ещё раз.");
-                    return;
-                }
-
-                gradesProblemWeeks = options;
-                gradesProblemTotalWeeks = options.length();
-                gradesProblemWeekIndex = 0;
-                collectNextProblemWeek();
-            } catch (Exception e) {
-                addGradesMessage("Ошибка сбора проблем",
-                        e.getMessage() == null ? "Не удалось получить список недель." : e.getMessage());
-            }
-        });
-    }
-
-    private void collectNextProblemWeek() {
-        if (gradesProblemWeekIndex >= gradesProblemWeeks.length()) {
-            showAllGradeProblemsResult();
-            return;
-        }
-
-        try {
-            JSONObject week = gradesProblemWeeks.getJSONObject(gradesProblemWeekIndex);
-            int index = week.optInt("index", gradesProblemWeekIndex);
-            String label = week.optString("text", "Неделя " + (gradesProblemWeekIndex + 1));
-
-            addGradesMessage("Собираю проблемы",
-                    "Неделя " + (gradesProblemWeekIndex + 1) + " из " + gradesProblemTotalWeeks
-                            + "\n" + label);
-
-            setWeekByIndexForProblems(index, label);
-        } catch (Exception e) {
-            gradesProblemWeekIndex++;
-            collectNextProblemWeek();
-        }
-    }
-
-    private void setWeekByIndexForProblems(int index, String label) {
-        String js = "(function(){" +
-                "function txt(o){return ((o.innerText||o.textContent||o.value||'')+'').replace(/\\s+/g,' ').trim();}" +
-                "function hasDate(t){t=txt(t);return /\\d{1,2}[.\\/]\\d{1,2}([.\\/]\\d{2,4})?/.test(t);}" +
-                "function hasWeekWord(t){t=txt(t).toLowerCase();return t.indexOf('нед')>=0||t.indexOf('week')>=0;}" +
-                "function isSemesterSelect(s){var os=[].slice.call(s.options).map(txt).filter(Boolean);if(os.length<2)return false;var nums=os.filter(function(t){return /^\\d{1,2}$/.test(t);});var date=os.filter(hasDate);return nums.length>=2&&date.length===0;}" +
-                "function weekScore(s){var os=[].slice.call(s.options).map(txt).filter(Boolean);var score=0;os.forEach(function(t){if(hasDate(t))score+=5;if(hasWeekWord(t))score+=3;if(/[-–—]/.test(t))score+=1;});if(isSemesterSelect(s))score-=100;return score;}" +
-                "var selects=[].slice.call(document.querySelectorAll('select'));" +
-                "var best=null,bestScore=-999;selects.forEach(function(s){var sc=weekScore(s);if(sc>bestScore){bestScore=sc;best=s;}});" +
-                "if(!best||bestScore<=0)return JSON.stringify({ok:false});" +
-                "best.selectedIndex=" + index + ";" +
-                "best.dispatchEvent(new Event('input',{bubbles:true}));" +
-                "best.dispatchEvent(new Event('change',{bubbles:true}));" +
-                "return JSON.stringify({ok:true});" +
-                "})()";
-
-        gradesWebView.evaluateJavascript(js, value -> main.postDelayed(() -> {
-            gradesWebView.evaluateJavascript(buildCollectGradesScript(), rowsValue -> {
-                try {
-                    String jsonString = new JSONArray("[" + rowsValue + "]").getString(0);
-                    JSONArray rows = new JSONArray(jsonString);
-
-                    for (int i = 0; i < rows.length(); i++) {
-                        JSONObject row = rows.getJSONObject(i);
-                        if (isProblemGrade(row.optString("mark", ""))) {
-                            row.put("week", label);
-                            gradesProblemRows.put(row);
-                        }
-                    }
-                } catch (Exception ignored) {
-                }
-
-                gradesProblemWeekIndex++;
-                collectNextProblemWeek();
-            });
-        }, 1300));
-    }
-
-
-    private void addCurrentWeekToSemesterManual() {
-        ensureGradesWebView();
-
-        if (!gradesJournalReady) {
-            addGradesMessage("Журнал ещё загружается",
-                    "Подожди сообщение «Журнал готов», потом выбери семестр и неделю.");
-            return;
-        }
-
-        if (selectedGradesSemester == null || selectedGradesSemester.trim().isEmpty()
-                || selectedGradesWeek == null || selectedGradesWeek.trim().isEmpty()
-                || selectedGradesWeek.equalsIgnoreCase("весь семестр")) {
-            addGradesMessage("Выбери неделю",
-                    "Сначала выбери семестр и конкретную неделю. Когда оценки этой недели появились, нажми «Добавить неделю в семестр».");
-            return;
-        }
-
-        addGradesMessage("Добавляю неделю",
-                selectedGradesWeek + "\nЖду, пока оценки полностью прогрузятся...");
-        collectCurrentWeekIntoManualSemester(0);
-    }
-
-    private void collectCurrentWeekIntoManualSemester(int attempt) {
-        final String weekLabel = selectedGradesWeek == null ? "" : selectedGradesWeek;
-
-        gradesWebView.evaluateJavascript(buildCollectGradesScript(), rowsValue -> {
-            try {
-                String jsonString = new JSONArray("[" + rowsValue + "]").getString(0);
-                JSONArray rows = new JSONArray(jsonString);
-
-                if (shouldRetryGradesCollect(rows) && attempt < 6) {
-                    main.postDelayed(() -> collectCurrentWeekIntoManualSemester(attempt + 1), 1200);
-                    return;
-                }
-
-                if (rows.length() == 0) {
-                    addGradesMessage("Неделя не добавлена",
-                            "Не удалось прочитать строки текущей недели. Попробуй нажать ещё раз после полной загрузки.");
-                    return;
-                }
-
-                gradesSemesterRows = removeRowsForWeek(gradesSemesterRows, weekLabel);
-
-                for (int i = 0; i < rows.length(); i++) {
-                    JSONObject row = rows.getJSONObject(i);
-                    row.put("week", weekLabel);
-                    gradesSemesterRows.put(row);
-                }
-
-                selectedGradesWeek = "собрано вручную";
-                showGradesRows(gradesSemesterRows);
-                Toast.makeText(this,
-                        "Неделя добавлена. Строк: " + gradesSemesterRows.length(),
-                        Toast.LENGTH_LONG).show();
-            } catch (Exception e) {
-                addGradesMessage("Ошибка добавления недели",
-                        e.getMessage() == null ? "Не удалось разобрать оценки." : e.getMessage());
-            }
-        });
-    }
-
-    private JSONArray removeRowsForWeek(JSONArray source, String weekLabel) {
-        JSONArray result = new JSONArray();
-
-        if (source == null) return result;
-
-        for (int i = 0; i < source.length(); i++) {
-            try {
-                JSONObject row = source.getJSONObject(i);
-                String existingWeek = row.optString("week", "");
-                if (!existingWeek.equals(weekLabel)) {
-                    result.put(row);
-                }
-            } catch (Exception ignored) {
-            }
-        }
-
-        return result;
-    }
-
-    private void showManualSemesterRows() {
-        if (gradesSemesterRows == null || gradesSemesterRows.length() == 0) {
-            addGradesMessage("Семестр ещё не собран",
-                    "Выбери неделю, дождись оценок и нажми «Добавить неделю в семестр». Повтори для нужных недель.");
-            return;
-        }
-
-        selectedGradesWeek = "собрано вручную";
-        showGradesRows(gradesSemesterRows);
-    }
-
-    private void clearManualSemesterRows() {
-        gradesSemesterRows = new JSONArray();
-        gradesSemesterWeeks = new JSONArray();
-        gradesSemesterWeekIndex = 0;
-        addGradesMessage("Собранный семестр очищен",
-                "Теперь можно заново добавлять недели вручную.");
-    }
-
-    private void loadGradesForSelectedSemester() {
-        ensureGradesWebView();
-
-        if (!gradesJournalReady) {
-            addGradesMessage("Журнал ещё загружается",
-                    "Подожди сообщение «Журнал готов», потом нажми «Подгрузить семестр».");
-            return;
-        }
-
-        if (selectedGradesSemester == null || selectedGradesSemester.trim().isEmpty()) {
-            addGradesMessage("Выбери семестр",
-                    "Сначала выбери семестр. После этого можно подгрузить все недели семестра.");
-            return;
-        }
-
-        addGradesMessage("Подгружаю семестр", "Жду, пока сайт полностью обновит список недель...");
-        main.postDelayed(() -> loadGradesForSelectedSemesterRetry(0), 1800);
-    }
-
-    private void loadGradesForSelectedSemesterRetry(int attempt) {
-        gradesWebView.evaluateJavascript(buildGetWeekOptionsScript(), value -> {
-            try {
-                String jsonString = new JSONArray("[" + value + "]").getString(0);
-                JSONArray weeks = new JSONArray(jsonString);
-
-                if (weeks.length() == 0 && attempt < 5) {
-                    main.postDelayed(() -> loadGradesForSelectedSemesterRetry(attempt + 1), 1200);
-                    return;
-                }
-
-                if (weeks.length() == 0) {
-                    addGradesMessage("Недели не найдены",
-                            "Сайт не отдал список недель. Выбери семестр ещё раз и нажми «Подгрузить семестр».");
-                    return;
-                }
-
-                gradesSemesterRows = new JSONArray();
-                gradesSemesterWeeks = weeks;
-                gradesSemesterWeekIndex = 0;
-                loadNextSemesterWeek();
-            } catch (Exception e) {
-                addGradesMessage("Ошибка семестра",
-                        e.getMessage() == null ? "Не удалось получить список недель." : e.getMessage());
-            }
-        });
-    }
-
-
-    private void loadNextSemesterWeek() {
-        if (gradesSemesterWeekIndex >= gradesSemesterWeeks.length()) {
-            selectedGradesWeek = "весь семестр";
-            JSONArray finalRows = gradesSemesterRows;
-
-            showGradesRows(finalRows);
-            Toast.makeText(this, "Семестр подгружен. Записей: " + finalRows.length(), Toast.LENGTH_LONG).show();
-
-            main.postDelayed(() -> showGradesRows(finalRows), 450);
-            main.postDelayed(() -> showGradesRows(finalRows), 1200);
-            return;
-        }
-
-        try {
-            JSONObject week = gradesSemesterWeeks.getJSONObject(gradesSemesterWeekIndex);
-            int index = week.optInt("index", gradesSemesterWeekIndex);
-            String label = week.optString("text", "Неделя " + (gradesSemesterWeekIndex + 1));
-
-            addGradesMessage("Подгружаю семестр",
-                    "Неделя " + (gradesSemesterWeekIndex + 1) + " из " + gradesSemesterWeeks.length()
-                            + "\n" + label);
-
-            selectWeekForSemesterLoad(index, label);
-        } catch (Exception e) {
-            gradesSemesterWeekIndex++;
-            loadNextSemesterWeek();
-        }
-    }
-
-
-
-    private void selectWeekForSemesterLoad(int index, String label) {
-        String js = "(function(){" +
-                "function txt(o){return ((o.innerText||o.textContent||o.value||'')+'').replace(/\\s+/g,' ').trim();}" +
-                "function hasDate(t){return /\\d{1,2}[.\\/]\\d{1,2}([.\\/]\\d{2,4})?/.test(txt(t));}" +
-                "function isLang(t){t=txt(t).toLowerCase();return t==='ru'||t==='eng'||t==='en'||t.indexOf('рус')>=0||t.indexOf('english')>=0;}" +
-                "function isSemSelect(s){var os=[].slice.call(s.options).map(txt).filter(Boolean);var nums=os.filter(function(t){return /^[1-8]$/.test(t);});var bad=os.filter(function(t){return hasDate(t)||isLang(t);});return nums.length>=2&&bad.length===0;}" +
-                "function weekScore(s){if(isSemSelect(s))return -100;var os=[].slice.call(s.options).map(txt).filter(Boolean);var score=0;os.forEach(function(t){if(hasDate(t))score+=5;if(t.toLowerCase().indexOf('нед')>=0)score+=2;if(/[-–—]/.test(t))score+=1;if(isLang(t))score-=20;});return score;}" +
-                "var selects=[].slice.call(document.querySelectorAll('select'));" +
-                "var best=null,bestScore=0;selects.forEach(function(s){var sc=weekScore(s);if(sc>bestScore){bestScore=sc;best=s;}});" +
-                "if(!best)return JSON.stringify({ok:false});" +
-                "best.selectedIndex=" + index + ";" +
-                "best.dispatchEvent(new Event('input',{bubbles:true}));" +
-                "best.dispatchEvent(new Event('change',{bubbles:true}));" +
-                "return JSON.stringify({ok:true});" +
-                "})()";
-
-        selectedGradesWeek = label;
-        gradesWebView.evaluateJavascript(js, value -> main.postDelayed(() -> collectSemesterWeekRows(label, 0), 5500));
-    }
-
-
-
-    private void collectSemesterWeekRows(String label, int attempt) {
-        gradesWebView.evaluateJavascript(buildCollectGradesScript(), rowsValue -> {
-            try {
-                String jsonString = new JSONArray("[" + rowsValue + "]").getString(0);
-                JSONArray rows = new JSONArray(jsonString);
-
-                if (shouldRetrySemesterWeekCollect(rows) && attempt < 10) {
-                    main.postDelayed(() -> collectSemesterWeekRows(label, attempt + 1), 1500);
-                    return;
-                }
-
-                for (int i = 0; i < rows.length(); i++) {
-                    JSONObject row = rows.getJSONObject(i);
-                    row.put("week", label);
-                    gradesSemesterRows.put(row);
-                }
-            } catch (Exception ignored) {
-            }
-
-            gradesSemesterWeekIndex++;
-            loadNextSemesterWeek();
-        });
-    }
-
-
-    private boolean shouldRetrySemesterWeekCollect(JSONArray rows) {
-        if (rows == null || rows.length() == 0) return true;
-
-        int subjects = 0;
-        int realMarks = 0;
-
-        for (int i = 0; i < rows.length(); i++) {
-            try {
-                JSONObject row = rows.getJSONObject(i);
-                if (!row.optString("subject", "").trim().isEmpty()) subjects++;
-
-                String mark = problemMarkFromRow(row).trim().toLowerCase(ru);
-                if (!mark.isEmpty()
-                        && !mark.equals("п")
-                        && !mark.equals("о")) {
-                    realMarks++;
-                }
-            } catch (Exception ignored) {
-            }
-        }
-
-        return subjects > 0 && realMarks == 0;
-    }
 
     private void collectGradesFromJournal() {
         WebView view = gradesWebView;
@@ -4065,50 +3934,50 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Дождись открытия журнала", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (selectedGradesSemester.isEmpty() || selectedGradesWeek.isEmpty()) {
+            addGradesMessage("Выбери неделю", "Сначала выбери семестр и неделю в приложении.");
+            return;
+        }
+        cancelGradesCollection();
+        int collection = gradesCollection.begin();
+        gradesCollectionTimeout = () -> {
+            if (!gradesCollection.current(collection)) return;
+            cancelGradesCollection();
+            addGradesMessage("Журнал не ответил", "Проверь интернет и повтори сбор оценок.");
+        };
+        main.postDelayed(gradesCollectionTimeout, 10000);
         addGradesMessage("Собираю оценки", "Жду таблицу за выбранную неделю.");
-        collectGradesFromJournal(view, gradesNavigationVersion, gradesSelectionVersion, ++gradesCollectionVersion, 0);
+        collectGradesFromJournal(view, gradesNavigationVersion, gradesSelectionVersion, collection, 0);
     }
 
     private void collectGradesFromJournal(WebView view, int navigation, int selection, int collection, int attempt) {
         if (!isCurrentGradesPage(view, navigation) || selection != gradesSelectionVersion
-                || collection != gradesCollectionVersion) return;
+                || !gradesCollection.current(collection)) return;
         view.evaluateJavascript(buildCollectGradesScript(), value -> {
             if (!isCurrentGradesPage(view, navigation) || selection != gradesSelectionVersion
-                    || collection != gradesCollectionVersion) return;
+                    || !gradesCollection.current(collection)) return;
             JSONArray rows = readGradesJsonArray(value);
             if (rows.length() > 0 && rowsMatchGradesWeek(rows, selectedGradesWeek)) {
+                if (!gradesCollection.publish(collection, rows)) return;
+                cancelGradesCollection();
                 showGradesRows(rows);
             } else if (attempt < 8) {
                 main.postDelayed(() -> collectGradesFromJournal(view, navigation, selection, collection, attempt + 1), 600);
             } else {
-                addGradesMessage("Оценки не найдены", "Таблица выбранной недели не загрузилась или на этой неделе нет записей.");
+                cancelGradesCollection();
+                addGradesMessage("Нет данных за неделю", "Проверь интернет или открой журнал на сайте. Возможно, на этой неделе нет записей.");
             }
         });
     }
 
     private boolean rowsMatchGradesWeek(JSONArray rows, String week) {
-        Matcher dateMatcher = Pattern.compile("\\d{1,2}[./]\\d{1,2}[./]\\d{4}").matcher(week);
-        if (!dateMatcher.find()) return true;
-        String first = dateMatcher.group();
-        if (!dateMatcher.find()) return true;
-        try {
-            SimpleDateFormat format = new SimpleDateFormat("dd.MM.yyyy", ru);
-            format.setLenient(false);
-            java.util.Date from = format.parse(first.replace('/', '.'));
-            java.util.Date to = format.parse(dateMatcher.group().replace('/', '.'));
-            boolean matchingDay = false;
-            for (int i = 0; i < rows.length(); i++) {
-                JSONObject row = rows.optJSONObject(i);
-                String date = row == null ? "" : row.optString("date");
-                if (date.isEmpty()) continue;
-                java.util.Date day = format.parse(date.replace('/', '.'));
-                if (day.before(from) || day.after(to)) return false;
-                matchingDay = true;
-            }
-            return matchingDay;
-        } catch (java.text.ParseException ignored) {
-            return false;
+        ArrayList<String> dates = new ArrayList<>(rows.length());
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) return false;
+            dates.add(row.optString("date", ""));
         }
+        return GradesWeek.matches(week, dates, rows.optJSONObject(0).optBoolean("tableUpdated", false));
     }
 
     private boolean shouldRetryGradesCollect(JSONArray rows) {
@@ -4131,30 +4000,41 @@ public class MainActivity extends Activity {
     }
 
     private String buildCollectGradesScript() {
-        return "(function(){" +
+        return "(function(){" + gradesPeriodSelectors() +
+                "function different(select,label){return select&&(!select.options[select.selectedIndex]||txt(select.options[select.selectedIndex])!==label);}" +
+                "if(different(control(true)," + jsQuote(selectedGradesSemester) +
+                ")||different(control(false)," + jsQuote(selectedGradesWeek) + "))return '[]';" +
+                "if(document.querySelector('form#login,input[type=password]'))return '[]';" +
                 "function clean(s){return ((s||'')+'').replace(/\\u00a0/g,' ').replace(/\\s+/g,' ').trim();}" +
-                "function isDate(s){return /\\d{2}\\.\\d{2}\\.\\d{4}/.test(clean(s));}" +
-                "function dateOf(s){var m=clean(s).match(/\\d{2}\\.\\d{2}\\.\\d{4}/);return m?m[0]:'';}" +
+                "function isDate(s){return !!dateOf(s);}" +
+                "function dateOf(s){var m=clean(s).match(date);return m?m[0]:'';}" +
                 "function dayName(s){s=clean(s).toLowerCase();var days=['понедельник','вторник','среда','четверг','пятница','суббота','воскресенье'];for(var i=0;i<days.length;i++){if(s.indexOf(days[i])>=0)return days[i].charAt(0).toUpperCase()+days[i].slice(1);}return '';}" +
                 "function isPair(s){s=clean(s);return /^\\d+$/.test(s)&&parseInt(s,10)>=1&&parseInt(s,10)<=8;}" +
-                "function isMark(s){s=clean(s).toLowerCase();return /^(нн|н|[2-5]|зач|незач|зач\\.|незач\\.|дифф\\.?зач|з)$/i.test(s);}" +
+                "function isMark(s){var parts=clean(s).toLowerCase().split(/\\s*[,;:/()]\\s*/).filter(Boolean);" +
+                "return parts.length>0&&parts.every(function(x){" +
+                "return /^(нн?|[2-5]|(?:не)?зач\\.?|дифф\\.?\\s*зач\\.?|з)$/.test(x);});}" +
                 "function isType(s){s=clean(s).toLowerCase();return /^(п|о|л|лек|лек\\.|лаб|лаб\\.|пр|пр\\.|сем|сем\\.)$/.test(s);}" +
                 "function isHeader(s){s=clean(s).toLowerCase();return !s||s==='п'||s==='у'||s==='тема'||s.indexOf('выберите')>=0||s.indexOf('журнал')>=0;}" +
                 "function badSubject(s){s=clean(s);var low=s.toLowerCase();return isHeader(s)||isDate(s)||dayName(s)||isPair(s)||isMark(s)||isType(s)||low==='дата'||low==='день';}" +
                 "function badTheme(s){s=clean(s);return badSubject(s)||s.toLowerCase()==='тема';}" +
+                "var previous=document.__belguPreviousRows,tableUpdated=!previous,dateUpdated=false;" +
+                "function updated(tr){var old=previous&&previous.get(tr);" +
+                "return !old||old.text!==txt(tr)||old.first!==tr.firstElementChild;}" +
                 "var out=[];var currentDate='';var currentDay='';" +
                 "[].slice.call(document.querySelectorAll('tr')).forEach(function(tr){" +
                 "var cells=[].slice.call(tr.querySelectorAll('th,td')).map(function(td){return clean(td.innerText||td.textContent||'');}).filter(Boolean);" +
-                "if(cells.length<2)return;" +
                 "var raw=cells.join(' | ');" +
                 "if(raw.toLowerCase().indexOf('выберите')>=0)return;" +
-                "var foundDate='';for(var di=0;di<cells.length;di++){if(isDate(cells[di])){foundDate=dateOf(cells[di]);break;}}if(foundDate)currentDate=foundDate;" +
+                "var foundDate='';for(var di=0;di<cells.length;di++){if(isDate(cells[di])){foundDate=dateOf(cells[di]);break;}}" +
+                "if(foundDate){currentDate=foundDate;dateUpdated=updated(tr);}" +
                 "var foundDay='';for(var dd=0;dd<cells.length;dd++){foundDay=dayName(cells[dd]);if(foundDay)break;}if(foundDay)currentDay=foundDay;" +
+                "if(cells.length<2)return;" +
                 "var pairIndex=-1;for(var i=0;i<cells.length;i++){if(isPair(cells[i])){pairIndex=i;break;}}" +
                 "if(pairIndex<0)return;" +
                 "var subject='';var subjectIndex=-1;" +
                 "for(var i=pairIndex+1;i<cells.length;i++){var c=cells[i];if(!badSubject(c)&&/[А-Яа-яA-Za-z]/.test(c)){subject=c;subjectIndex=i;break;}}" +
                 "if(!subject)return;" +
+                "if(dateUpdated||updated(tr))tableUpdated=true;" +
                 "var type='';var typeIndex=-1;" +
                 "for(var i=subjectIndex+1;i<cells.length;i++){if(isType(cells[i])){type=cells[i];typeIndex=i;break;}}" +
                 "var marks=[];var markIndex=-1;" +
@@ -4165,12 +4045,12 @@ public class MainActivity extends Activity {
                 "var attendance=marks.filter(function(x){return /^(нн|н)$/i.test(x);}).join(', ').toUpperCase();" +
                 "out.push({day:currentDay,date:currentDate,lesson:cells[pairIndex],subject:subject,type:type,mark:mark,attendance:attendance,theme:theme,raw:raw});" +
                 "});" +
+                "if(out.length){out[0].tableUpdated=tableUpdated;if(tableUpdated)delete document.__belguPreviousRows;}" +
                 "return JSON.stringify(out);" +
                 "})()";
     }
     private void showGradesRows(JSONArray rows) {
         if (gradesResultContent == null) return;
-        gradesLastRows = rows == null ? new JSONArray() : rows;
         gradesResultContent.removeAllViews();
 
         int withMarks = 0;
@@ -4181,11 +4061,10 @@ public class MainActivity extends Activity {
         for (int i = 0; i < rows.length(); i++) {
             try {
                 JSONObject row = rows.getJSONObject(i);
-                String mark = row.optString("mark", "").trim().toLowerCase(ru);
                 String problemMark = problemMarkFromRow(row);
                 if (hasGradeToken(problemMark, "н|нн")) absences++;
-                if (hasGradeToken(mark, "[2-5]|зач|незач|дифф[.]?зач|з")) withMarks++;
-                if (mark.isEmpty()) noMarks++;
+                if (hasGradeToken(problemMark, "[2-5]|зач|незач|дифф[.]?зач|з")) withMarks++;
+                else noMarks++;
                 if (isProblemGrade(problemMark)) problems++;
             } catch (Exception ignored) {
             }
@@ -4308,7 +4187,7 @@ public class MainActivity extends Activity {
         subject.setSingleLine(false);
         top.addView(subject, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
-        String markText = row.optString("mark", "").trim();
+        String markText = problemMarkFromRow(row);
         TextView mark = new TextView(this);
         mark.setText(markText.isEmpty() ? "нет" : markText.toUpperCase(ru));
         mark.setTextColor(Color.WHITE);
@@ -4316,6 +4195,7 @@ public class MainActivity extends Activity {
         mark.setTypeface(Typeface.DEFAULT_BOLD);
         mark.setGravity(Gravity.CENTER);
         mark.setMinWidth(dp(54));
+        mark.setMaxWidth(dp(118));
         mark.setMinimumHeight(dp(42));
         mark.setPadding(dp(13), dp(7), dp(13), dp(7));
         mark.setBackground(pillBackground(gradeColor(markText), gradeColor(markText)));
@@ -4434,27 +4314,27 @@ public class MainActivity extends Activity {
         attachGradesWebView(gradesJournalVisible ? dp(520) : dp(1));
     }
 
-    private String gradeTypeLabel(String type) {
-        if (type == null) return "";
-
-        String t = type.trim().toUpperCase(ru);
-
-        if (t.equals("П")) return "Присутствовал";
-        if (t.equals("О")) return "Онлайн";
-        if (t.equals("Н")) return "Пропуск";
-        if (t.equals("НН")) return "Двойной пропуск";
-
-        return type.trim();
-    }
     private void clearGradesSelection() {
         selectedGradesSemester = "";
         selectedGradesSemesterValue = "";
         selectedGradesWeek = "";
         gradesWeekOptions = new JSONArray();
-        gradesLastRows = new JSONArray();
+        gradesCollection.begin();
+        invalidateGradesRequests();
+    }
+
+    private void invalidateGradesRequests() {
         gradesSelectionVersion++;
         gradesPickerVersion++;
-        gradesCollectionVersion++;
+        cancelGradesCollection();
+    }
+
+    private void cancelGradesCollection() {
+        gradesCollection.cancel();
+        if (gradesCollectionTimeout != null) {
+            main.removeCallbacks(gradesCollectionTimeout);
+            gradesCollectionTimeout = null;
+        }
     }
 
     private void resetGradesSelection() {
@@ -4470,157 +4350,6 @@ public class MainActivity extends Activity {
     }
 
 
-    private void showProblemsFromLastGrades() {
-        if (gradesLastRows == null || gradesLastRows.length() == 0) {
-            addGradesMessage("Сначала собери оценки",
-                    "Нажми «Собрать оценки», дождись списка, а потом открывай «2 / Н / НН». Так будет использоваться уже правильно собранная таблица.");
-            return;
-        }
-
-        showGradeProblems(gradesLastRows);
-    }
-
-
-
-    private void showGradesRawDiagnostics(JSONArray rows) {
-        if (gradesResultContent == null) return;
-        gradesResultContent.removeAllViews();
-
-        LinearLayout summary = settingsCard();
-        summary.setOrientation(LinearLayout.VERTICAL);
-
-        TextView title = new TextView(this);
-        title.setText("Диагностика строк журнала");
-        title.setTextColor(textMain);
-        title.setTextSize(20);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        summary.addView(title);
-
-        TextView back = gradesSmallButton("Вернуться ко всем оценкам");
-        back.setOnClickListener(v -> showGradesRows(rows));
-        LinearLayout.LayoutParams backParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        backParams.setMargins(0, dp(10), 0, 0);
-        summary.addView(back, backParams);
-
-        gradesResultContent.addView(summary);
-
-        int limit = Math.min(rows == null ? 0 : rows.length(), 30);
-        for (int i = 0; i < limit; i++) {
-            try {
-                JSONObject row = rows.getJSONObject(i);
-
-                LinearLayout card = settingsCard();
-                card.setOrientation(LinearLayout.VERTICAL);
-
-                TextView text = new TextView(this);
-                text.setText("mark=[" + row.optString("mark", "") + "]"
-                        + "\ntype=[" + row.optString("type", "") + "]"
-                        + "\nsubject=[" + row.optString("subject", "") + "]"
-                        + "\nraw=[" + row.optString("raw", "") + "]"
-                        + "\ncells=[" + row.optString("cells", "") + "]");
-                text.setTextColor(textMain);
-                text.setTextSize(12);
-                text.setLineSpacing(dp(2), 1.0f);
-                card.addView(text);
-
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                params.setMargins(0, dp(8), 0, 0);
-                gradesResultContent.addView(card, params);
-            } catch (Exception ignored) {
-            }
-        }
-    }
-
-    private void showAllGradeProblemsResult() {
-        if (gradesResultContent == null) return;
-        gradesResultContent.removeAllViews();
-
-        LinearLayout summary = settingsCard();
-        summary.setOrientation(LinearLayout.VERTICAL);
-
-        TextView title = new TextView(this);
-        title.setText("Все 2 / Н / НН");
-        title.setTextColor(textMain);
-        title.setTextSize(21);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        summary.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Семестр: " + (selectedGradesSemester.isEmpty() ? "не выбран" : selectedGradesSemester)
-                + "\nПроверено недель: " + gradesProblemTotalWeeks
-                + "\nНайдено проблем: " + gradesProblemRows.length());
-        subtitle.setTextColor(textMuted);
-        subtitle.setTextSize(13);
-        subtitle.setLineSpacing(dp(2), 1.0f);
-        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        subtitleParams.setMargins(0, dp(8), 0, 0);
-        summary.addView(subtitle, subtitleParams);
-
-        TextView rescan = gradesSmallButton("Пересобрать проблемы");
-        rescan.setOnClickListener(v -> collectAllGradeProblems());
-        LinearLayout.LayoutParams rescanParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rescanParams.setMargins(0, dp(10), 0, 0);
-        summary.addView(rescan, rescanParams);
-
-        LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        summaryParams.setMargins(0, dp(8), 0, dp(10));
-        gradesResultContent.addView(summary, summaryParams);
-
-        if (gradesProblemRows.length() == 0) {
-            addGradesMessage("Проблем нет", "Двоек, Н и НН по выбранному семестру не найдено.");
-            return;
-        }
-
-        String lastWeek = "";
-        String lastDay = "";
-        String lastDate = "";
-
-        for (int i = 0; i < gradesProblemRows.length(); i++) {
-            try {
-                JSONObject row = gradesProblemRows.getJSONObject(i);
-                String week = row.optString("week", "");
-                String day = row.optString("day", "");
-                String date = row.optString("date", "");
-
-                if (!week.equals(lastWeek)) {
-                    addProblemsWeekHeader(week);
-                    lastWeek = week;
-                    lastDay = "";
-                    lastDate = "";
-                }
-
-                if (!day.equals(lastDay) || !date.equals(lastDate)) {
-                    addGradesDayHeader(day, date);
-                    lastDay = day;
-                    lastDate = date;
-                }
-
-                addProblemRowCard(row);
-            } catch (Exception ignored) {
-            }
-        }
-    }
-
-    private void addProblemsWeekHeader(String week) {
-        TextView header = new TextView(this);
-        header.setText(week == null || week.trim().isEmpty() ? "Неделя" : week.trim());
-        header.setTextColor(Color.WHITE);
-        header.setTextSize(15);
-        header.setTypeface(Typeface.DEFAULT_BOLD);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(12), dp(10), dp(12), dp(10));
-        header.setBackground(pillBackground(green, green));
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, dp(12), 0, dp(8));
-        gradesResultContent.addView(header, params);
-    }
 
 
     private boolean hasGradeToken(String mark, String tokens) {
@@ -4760,155 +4489,19 @@ public class MainActivity extends Activity {
         return isProblemGrade(mark);
     }
     private boolean isProblemGrade(String mark) {
-        if (hasGradeToken(mark, "2")) return true;
-        if (!hasGradeToken(mark, "н|нн")) return false;
-        String withoutClosedAbsences = mark.toLowerCase(ru)
-                .replaceAll("(?<![\\p{L}\\p{N}])нн?\\s*[,;:/()]\\s*\\(?\\s*(?:[345]|зач)[.]?(?![\\p{L}\\p{N}])", "");
-        return hasGradeToken(withoutClosedAbsences, "н|нн");
-    }
-
-    private String displayGradeValue(JSONObject row) {
-        String mark = row.optString("mark", "").trim();
-        if (!mark.isEmpty()) return mark;
-
-        return problemMarkFromRow(row);
+        return GradesMark.problem(mark);
     }
 
     private String problemMarkFromRow(JSONObject row) {
         String mark = row.optString("mark", "").trim();
         if (!mark.isEmpty()) return mark;
-
         String attendance = row.optString("attendance", "").trim().toUpperCase(ru);
         if (attendance.equals("Н") || attendance.equals("НН")) return attendance;
-
-        String fromRaw = problemMarkFromRawColumns(row);
-        if (!fromRaw.isEmpty()) return fromRaw;
-
-        return "";
-    }
-
-
-    private String problemMarkFromRawColumns(JSONObject row) {
-        String raw = row.optString("raw", "");
         String cells = row.optString("cells", "");
-        String subject = row.optString("subject", "");
-
-        String source = !cells.trim().isEmpty() ? cells.replace(" || ", " | ") : raw;
-        if (source == null || source.trim().isEmpty()) return "";
-
-        String[] parts = source.split("\\|");
-        int startIndex = 0;
-
-        if (subject != null && !subject.trim().isEmpty()) {
-            for (int i = 0; i < parts.length; i++) {
-                if (parts[i].trim().equalsIgnoreCase(subject.trim())) {
-                    startIndex = i + 1;
-                    break;
-                }
-            }
-        }
-
-        for (int i = startIndex; i < parts.length; i++) {
-            String candidate = parts[i].trim();
-            String found = exactProblemToken(candidate);
-            if (!found.isEmpty()) return found;
-        }
-
-        return "";
+        return GradesMark.fromColumns(cells.isEmpty() ? row.optString("raw", "") : cells,
+                row.optString("subject", ""));
     }
 
-    private String exactProblemToken(String value) {
-        if (value == null) return "";
-
-        String cleaned = value
-                .replace("\\u00a0", " ")
-                .replace(",", " ")
-                .replace(";", " ")
-                .replace("/", " ")
-                .replace("\\", " ")
-                .replace("(", " ")
-                .replace(")", " ")
-                .replace("[", " ")
-                .replace("]", " ")
-                .replace("{", " ")
-                .replace("}", " ");
-
-        String[] tokens = cleaned.split("\\s+");
-
-        for (String tokenRaw : tokens) {
-            String token = normalizeGradePart(tokenRaw);
-
-            if (token.equals("НН")) return "НН";
-            if (token.equals("Н")) return "Н";
-            if (token.equals("2")) return "2";
-            if (token.equalsIgnoreCase("незач")) return "незач";
-        }
-
-        return "";
-    }
-
-    private String normalizeGradePart(String value) {
-        if (value == null) return "";
-
-        String token = value.trim()
-                .replace(".", "")
-                .replace(":", "")
-                .replace(";", "")
-                .replace(",", "")
-                .replace(")", "")
-                .replace("(", "")
-                .toLowerCase(ru);
-
-        if (token.equals("н")) return "Н";
-        if (token.equals("нн")) return "НН";
-        if (token.equals("з")) return "зач";
-        return token;
-    }
-
-    private String attendanceCode(JSONObject row) {
-        String mark = problemMarkFromRow(row).trim().toUpperCase(ru);
-        if (mark.contains("НН")) return "НН";
-        if (mark.equals("Н") || mark.contains(", Н") || mark.startsWith("Н,")) return "Н";
-
-        String type = row.optString("type", "").trim().toUpperCase(ru);
-        if (type.equals("П") || type.equals("О")) return type;
-
-        return "";
-    }
-
-    private int attendanceColor(String code) {
-        if (code == null) return green;
-        String c = code.trim().toUpperCase(ru);
-        if (c.equals("Н") || c.equals("НН")) return Color.rgb(198, 80, 72);
-        if (c.equals("О")) return Color.rgb(74, 105, 170);
-        return green;
-    }
-
-    private void addAttendanceStatusCard(LinearLayout card, JSONObject row) {
-        String code = attendanceCode(row);
-        if (code.isEmpty()) return;
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setPadding(0, dp(8), 0, 0);
-
-        TextView badge = new TextView(this);
-        badge.setText(code);
-        badge.setTextColor(Color.WHITE);
-        badge.setTextSize(13);
-        badge.setTypeface(Typeface.DEFAULT_BOLD);
-        badge.setGravity(Gravity.CENTER);
-        badge.setMinWidth(dp(38));
-        badge.setPadding(dp(9), dp(5), dp(9), dp(5));
-        badge.setBackground(pillBackground(attendanceColor(code), attendanceColor(code)));
-        box.addView(badge);
-
-        LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        boxParams.setMargins(0, dp(6), 0, 0);
-        card.addView(box, boxParams);
-    }
 
     private int gradeColor(String mark) {
         String m = mark == null ? "" : mark.toLowerCase(ru);
@@ -4926,9 +4519,6 @@ public class MainActivity extends Activity {
 
 
 
-    private void addGradesMessageNoAnimation(String title, String message) {
-        addGradesMessage(title, message);
-    }
 
     private void addGradesMessage(String title, String message) {
         if (gradesResultContent == null) return;
@@ -4975,6 +4565,8 @@ public class MainActivity extends Activity {
 
     private void hideTeachersPanel() {
         if (teachersPanel == null) return;
+        main.removeCallbacks(filterTeachers);
+        restorePicker = null;
         teachersPanelOpen = false;
         teacherScheduleOpen = false;
         clearGroupTeacherLink();
@@ -5052,7 +4644,7 @@ public class MainActivity extends Activity {
         TextView title = new TextView(this);
         title.setText(teacherScheduleOpen ? "Расписание преподавателя" : "Преподаватели");
         title.setTextColor(textMain);
-        title.setTextSize(27);
+        title.setTextSize(teacherScheduleOpen || layout.shortFilters ? 21 : 25);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         titleParams.setMargins(dp(12), 0, 0, 0);
@@ -5078,7 +4670,8 @@ public class MainActivity extends Activity {
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                     teacherSearchQuery = s == null ? "" : s.toString();
                     teacherVisibleCount = TEACHER_PAGE_SIZE;
-                    renderTeacherList(teacherSearchQuery);
+                    main.removeCallbacks(filterTeachers);
+                    main.postDelayed(filterTeachers, 120);
                 }
                 @Override public void afterTextChanged(Editable s) {}
             });
@@ -5152,6 +4745,24 @@ public class MainActivity extends Activity {
         teacherDepartmentFilter.setContentDescription("Кафедра: " + department);
     }
 
+    private boolean restoring(DirectoryPicker.Kind kind) {
+        return restorePicker != null && kind.name().equals(restorePicker.getString("picker"));
+    }
+
+    private void chooseDirectory(DirectoryPicker.Kind kind, String[] labels, int checked,
+                                 DirectoryPicker.Selection onSelect) {
+        if (directoryPicker != null && directoryPicker.isShowing()) return;
+        DirectoryPicker picker = new DirectoryPicker(this, dialogTheme(), ScheduleTheme.find(themeMode),
+                kind, labels, checked, restoring(kind) ? restorePicker : null, onSelect);
+        restorePicker = null;
+        styleDialogWindow(picker.getWindow());
+        picker.setOnDismissListener(dialog -> {
+            if (directoryPicker == picker) directoryPicker = null;
+        });
+        directoryPicker = picker;
+        picker.show();
+    }
+
     private void showTeacherCatalogChooser(boolean faculty) {
         if (teacherCatalog == null) return;
         List<TeacherCatalog.Unit> choices = faculty ? teacherCatalog.faculties() : teacherCatalog.departments(teacherFacultyId);
@@ -5164,10 +4775,8 @@ public class MainActivity extends Activity {
             titles[i + 1] = TeacherCatalog.displayName(item.name);
             if (selectedId.equals(item.id)) checked = i + 1;
         }
-        appAlert()
-                .setTitle(faculty ? "Факультет" : "Кафедра")
-                .setSingleChoiceItems(titles, checked, (dialog, which) -> {
-                    dialog.dismiss();
+        chooseDirectory(faculty ? DirectoryPicker.Kind.FACULTY : DirectoryPicker.Kind.DEPARTMENT,
+                titles, checked, which -> {
                     String id = which == 0 ? "" : choices.get(which - 1).id;
                     if (faculty) {
                         if (!teacherFacultyId.equals(id)) teacherDepartmentId = "";
@@ -5180,9 +4789,7 @@ public class MainActivity extends Activity {
                     renderTeacherList(teacherSearchQuery);
                     teacherScroll.scrollTo(0, 0);
                     refreshSelectedTeacherDepartment();
-                })
-                .setNegativeButton("Закрыть", null)
-                .show();
+                });
     }
 
     private void loadTeacherList() {
@@ -5190,7 +4797,8 @@ public class MainActivity extends Activity {
         teacherCatalogLoading = true;
         renderTeacherList(teacherSearchQuery);
         Context context = getApplicationContext();
-        new Thread(() -> {
+        String key = cacheKey(KEY_TEXT);
+        catalogLoader.execute(() -> {
             TeacherCatalog loaded = null;
             try {
                 loaded = TeacherCatalog.load(context);
@@ -5198,18 +4806,28 @@ public class MainActivity extends Activity {
                 // The older bundled names and the saved group remain usable.
             }
             TeacherCatalog result = loaded;
+            catalogOnWorker = result;
+            List<TeacherItem> items = buildTeacherItems(result, key);
             main.post(() -> {
                 if (isDestroyed()) return;
                 teacherCatalogLoading = false;
                 teacherCatalog = result;
-                rebuildTeacherItems();
+                teacherItems.clear();
+                teacherItems.addAll(items);
                 syncTeacherFilters();
                 renderTeacherList(teacherSearchQuery);
+                if (teachersPanelOpen && !teacherScheduleOpen) {
+                    restoreScroll(teacherScroll, restoreTeacherScroll);
+                    restoreTeacherScroll = 0;
+                    if (restoring(DirectoryPicker.Kind.FACULTY)) showTeacherCatalogChooser(true);
+                    else if (restoring(DirectoryPicker.Kind.DEPARTMENT)) showTeacherCatalogChooser(false);
+                    if (teacherCatalog == null) restorePicker = null;
+                }
                 if (teachersPanelOpen && pendingGroupTeacherName != null) {
                     resolveGroupTeacherLink(pendingGroupTeacherName);
                 }
             });
-        }, "BelGU-TeacherCatalog").start();
+        });
     }
 
     private void refreshSelectedTeacherDepartment() {
@@ -5221,52 +4839,57 @@ public class MainActivity extends Activity {
         teacherDepartmentFailures.remove(id);
         renderTeacherList(teacherSearchQuery);
         Context context = getApplicationContext();
-        new Thread(() -> {
+        String key = cacheKey(KEY_TEXT);
+        catalogLoader.execute(() -> {
             Map<String, String> roster = null;
             try {
                 roster = TeacherCatalog.refreshDepartment(context, id);
             } catch (Exception ignored) {
                 // A network failure must not replace the offline catalog.
             }
-            Map<String, String> result = roster;
+            if (roster != null) catalogOnWorker = catalogOnWorker.withDepartmentRoster(id, roster);
+            TeacherCatalog result = catalogOnWorker;
+            List<TeacherItem> items = roster == null ? null : buildTeacherItems(result, key);
             main.post(() -> {
                 if (isDestroyed()) return;
                 teacherDepartmentsLoading.remove(id);
-                if (result != null) {
-                    teacherCatalog = teacherCatalog.withDepartmentRoster(id, result);
-                    rebuildTeacherItems();
+                if (items != null) {
+                    teacherCatalog = result;
+                    teacherItems.clear();
+                    teacherItems.addAll(items);
                 } else {
                     teacherDepartmentFailures.add(id);
                 }
                 if (teachersPanelOpen && !teacherScheduleOpen) renderTeacherList(teacherSearchQuery);
             });
-        }, "BelGU-DepartmentRoster").start();
+        });
     }
 
-    private void rebuildTeacherItems() {
-        teacherItems.clear();
-        if (teacherCatalog == null) {
+    private List<TeacherItem> buildTeacherItems(TeacherCatalog catalog, String key) {
+        List<TeacherItem> items = new ArrayList<>();
+        if (catalog == null) {
             for (String[] item : TEACHERS_FROM_CHAT) {
-                addTeacherIfValid(teacherItems, item[1], item[0], false);
+                addTeacherIfValid(items, item[1], item[0], false);
             }
         } else {
-            for (TeacherCatalog.Unit item : teacherCatalog.teachers()) {
-                teacherItems.add(new TeacherItem(item.id, item.name));
+            for (TeacherCatalog.Unit item : catalog.teachers()) {
+                items.add(new TeacherItem(item.id, item.name));
             }
         }
-        addTeachersFromCachedGroupSchedule(teacherItems);
+        addTeachersFromCachedGroupSchedule(items, key);
         java.text.Collator collation = java.text.Collator.getInstance(ru);
-        java.util.Collections.sort(teacherItems, (left, right) -> collation.compare(left.name, right.name));
+        java.util.Collections.sort(items, (left, right) -> collation.compare(left.name, right.name));
+        return items;
     }
 
-    private void addTeachersFromCachedGroupSchedule(List<TeacherItem> result) {
-        String cached = getSharedPreferences(PREFS, MODE_PRIVATE).getString(cacheKey(KEY_TEXT), "");
+    private void addTeachersFromCachedGroupSchedule(List<TeacherItem> result, String key) {
+        String cached = getSharedPreferences(PREFS, MODE_PRIVATE).getString(key, "");
         if (cached == null || cached.trim().isEmpty()) return;
 
         Matcher matcher = Pattern.compile("(?im)(?:Преп\\.\\s*:?|Преподаватель:)\\s*([^\\n\\r]+)").matcher(cached);
         while (matcher.find()) {
             String name = matcher.group(1);
-            if (findCatalogTeachersByName(name).isEmpty()) {
+            if (findCatalogTeachersByName(name, result).isEmpty()) {
                 addTeacherIfValid(result, "cached:" + name, name, true);
             }
         }
@@ -5341,7 +4964,7 @@ public class MainActivity extends Activity {
         String nameQuery = teacherLookupKey(rawQuery);
         String[] words = nameQuery.isEmpty() ? new String[0] : nameQuery.split(" ");
         boolean byId = rawQuery.matches("[0-9]+");
-        boolean filtered = !teacherFacultyId.isEmpty() || !teacherDepartmentId.isEmpty();
+        boolean filtered = teacherCatalog != null && (!teacherFacultyId.isEmpty() || !teacherDepartmentId.isEmpty());
         int found = 0;
         for (TeacherItem teacher : teacherItems) {
             if (filtered && !teacherCatalog.matches(teacher.id, teacherFacultyId, teacherDepartmentId)) continue;
@@ -5456,7 +5079,9 @@ public class MainActivity extends Activity {
         if (teachersPanel == null) buildTeachersPanel();
 
         closeTeacherSchedulePage();
+        activeTeacher = null;
         teacherScheduleFromGroup = true;
+        teacherStartWeek = groupDisplayedWeek;
         groupScheduleForTeacher = currentResult;
         teacherScheduleOpen = true;
         teachersPanelOpen = true;
@@ -5479,6 +5104,7 @@ public class MainActivity extends Activity {
         } else if (matches.isEmpty()) {
             showCachedTeacherSchedule(new TeacherItem("cached:" + name, name));
         } else {
+            pendingGroupTeacherName = name;
             teachersPanelContent.removeAllViews();
             addTeacherMessage("Выберите преподавателя", "В справочнике БелГУ найдено несколько совпадений.");
             for (TeacherItem teacher : matches) addTeacherCard(teacher, true);
@@ -5487,6 +5113,8 @@ public class MainActivity extends Activity {
 
     private void clearGroupTeacherLink() {
         teacherScheduleFromGroup = false;
+        teacherStartWeek = null;
+        activeTeacher = null;
         pendingGroupTeacherName = null;
         groupScheduleForTeacher = null;
     }
@@ -5527,6 +5155,8 @@ public class MainActivity extends Activity {
         }
 
         closeTeacherSchedulePage();
+        pendingGroupTeacherName = null;
+        activeTeacher = resolved;
         teacherScheduleOpen = true;
         refreshTeachersPanelContent("");
         if (resolved.id.startsWith("cached:")) {
@@ -5555,13 +5185,17 @@ public class MainActivity extends Activity {
     }
 
     private List<TeacherItem> findCatalogTeachersByName(String rawName) {
+        return findCatalogTeachersByName(rawName, teacherItems);
+    }
+
+    private List<TeacherItem> findCatalogTeachersByName(String rawName, List<TeacherItem> items) {
         String target = teacherLookupKey(rawName);
         List<TeacherItem> exact = new ArrayList<>();
         List<TeacherItem> byInitials = new ArrayList<>();
         if (target.isEmpty()) return exact;
 
         String[] terms = target.split(" ");
-        for (TeacherItem item : teacherItems) {
+        for (TeacherItem item : items) {
             if (item.id.startsWith("cached:")) continue;
             if (target.equals(item.lookupKey)) {
                 exact.add(item);
@@ -5601,13 +5235,14 @@ public class MainActivity extends Activity {
             return;
         }
 
-        teacherSchedulePage = new EntitySchedulePage(this, main,
-                TEACHERS_URL + "index.php?teacher=" + teacher.id, "teacher", teacher.id,
+        teacherSchedulePage = new EntitySchedulePage(groupLoader, ScheduleDataHelper.Directory.TEACHER,
+                teacher.id, teacherStartWeek,
                 new EntitySchedulePage.Listener() {
                     @Override
-                    public void onSchedule(String week, String text) {
-                        ScheduleResult result = text.isEmpty() ? null : parseSchedule(todayString(), text);
-                        showTeacherScheduleResult(teacher, result, week);
+                    public void onSchedule(String week, DirectoryLessons lessons) {
+                        showTeacherScheduleResult(teacher, lessons, week);
+                        restoreScroll(teacherScroll, restoreTeacherScroll);
+                        restoreTeacherScroll = 0;
                     }
 
                     @Override
@@ -5622,7 +5257,8 @@ public class MainActivity extends Activity {
     }
 
     private void changeTeacherWeek(TeacherItem teacher, EntitySchedulePage.Action action, String title) {
-        if (teacherSchedulePage == null || teacherSchedulePage.isLoading()) return;
+        if (teacherSchedulePage == null) return;
+        restoreTeacherScroll = 0;
         showTeacherScheduleLoading(teacher, title);
         teacherSchedulePage.change(action);
     }
@@ -5652,31 +5288,31 @@ public class MainActivity extends Activity {
         teachersPanelContent.addView(refresh, refreshParams);
         if (fromCache) return;
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView prev = teacherActionButton("Предыдущая\nнеделя");
-        prev.setTextSize(12);
-        prev.setOnClickListener(v -> changeTeacherWeek(teacher, EntitySchedulePage.Action.PREVIOUS, "Открываю предыдущую неделю"));
-        row.addView(prev, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
-        TextView current = teacherActionButton("Текущая\nнеделя");
-        current.setTextSize(12);
-        current.setOnClickListener(v -> changeTeacherWeek(teacher, EntitySchedulePage.Action.CURRENT, "Открываю текущую неделю"));
-        LinearLayout.LayoutParams currentParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        currentParams.setMargins(dp(6), 0, dp(6), 0);
-        row.addView(current, currentParams);
-
-        TextView next = teacherActionButton("Следующая\nнеделя");
-        next.setTextSize(12);
-        next.setOnClickListener(v -> changeTeacherWeek(teacher, EntitySchedulePage.Action.NEXT, "Открываю следующую неделю"));
-        row.addView(next, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowParams.setMargins(0, 0, 0, dp(12));
+        LinearLayout row = directoryWeekRow(
+                () -> changeTeacherWeek(teacher, EntitySchedulePage.Action.PREVIOUS, "Открываю предыдущую неделю"),
+                () -> changeTeacherWeek(teacher, EntitySchedulePage.Action.CURRENT, "Открываю текущую неделю"),
+                () -> changeTeacherWeek(teacher, EntitySchedulePage.Action.NEXT, "Открываю следующую неделю"));
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
+        rowParams.bottomMargin = dp(12);
         teachersPanelContent.addView(row, rowParams);
+    }
+
+    private LinearLayout directoryWeekRow(Runnable previous, Runnable current, Runnable next) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = addWeekArrow(row, "‹", "Предыдущая неделя", previous);
+        back.setBackground(pressSurface(greenSoft, border, greenDark));
+        back.setTextColor(greenDark);
+        TextView reset = gradesSmallButton(layout.shortFilters ? "Текущая" : "Текущая неделя");
+        reset.setContentDescription("Вернуться к текущей неделе");
+        reset.setOnClickListener(v -> current.run());
+        LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(0, -2, 1);
+        middle.setMargins(dp(8), 0, dp(8), 0);
+        row.addView(reset, middle);
+        TextView forward = addWeekArrow(row, "›", "Следующая неделя", next);
+        forward.setBackground(pressSurface(greenSoft, border, greenDark));
+        forward.setTextColor(greenDark);
+        return row;
     }
 
 
@@ -5704,7 +5340,8 @@ public class MainActivity extends Activity {
         card.addView(header);
 
         TextView marker = new TextView(this);
-        marker.setText("✓");
+        gradesSelectionMarker = marker;
+        marker.setText(hasGradesSelection() ? "✓" : "–");
         marker.setTextColor(Color.WHITE);
         marker.setTextSize(13);
         marker.setTypeface(Typeface.DEFAULT_BOLD);
@@ -5808,6 +5445,10 @@ public class MainActivity extends Activity {
 
         if (gradesSelectionStatusView != null) {
             boolean selected = hasGradesSelection();
+            if (gradesSelectionMarker != null) {
+                gradesSelectionMarker.setText(selected ? "✓" : "–");
+                gradesSelectionMarker.setBackground(pillBackground(selected ? green : border, selected ? green : border));
+            }
             gradesSelectionStatusView.setText(selected ? "активно" : "пусто");
             gradesSelectionStatusView.setTextColor(selected ? greenDark : textMuted);
             gradesSelectionStatusView.setBackground(pillBackground(selected ? greenSoft : cardSurface, border));
@@ -5900,6 +5541,7 @@ public class MainActivity extends Activity {
     private void showCachedTeacherSchedule(TeacherItem teacher) {
         if (teachersPanelContent == null) return;
 
+        activeTeacher = teacher;
         teachersPanelContent.removeAllViews();
 
         TextView teacherName = new TextView(this);
@@ -5913,7 +5555,7 @@ public class MainActivity extends Activity {
         teachersPanelContent.addView(teacherName, nameParams);
 
         TextView note = new TextView(this);
-        note.setText("Полное расписание не найдено в справочнике БелГУ. Здесь показаны пары из расписания группы.");
+        note.setText("Здесь видны только пары твоей группы. Полное расписание преподавателя недоступно.");
         note.setTextColor(textMuted);
         note.setTextSize(13);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
@@ -5940,6 +5582,8 @@ public class MainActivity extends Activity {
         if (found == 0) {
             addTeacherMessage("Пары не найдены", "В сохранённом расписании группы этот преподаватель сейчас не найден.");
         }
+        restoreScroll(teacherScroll, restoreTeacherScroll);
+        restoreTeacherScroll = 0;
     }
 
     private boolean pairIncludesTeacher(String pair, String lookupKey) {
@@ -5973,7 +5617,7 @@ public class MainActivity extends Activity {
         teachersPanelContent.addView(dayCard, params);
     }
 
-    private void showTeacherScheduleResult(TeacherItem teacher, ScheduleResult result, String week) {
+    private void showTeacherScheduleResult(TeacherItem teacher, DirectoryLessons lessons, String week) {
         if (teachersPanelContent == null) return;
         teachersPanelContent.removeAllViews();
 
@@ -5987,21 +5631,8 @@ public class MainActivity extends Activity {
         nameParams.setMargins(0, 0, 0, dp(8));
         teachersPanelContent.addView(teacherName, nameParams);
 
-        int total = 0;
-        if (result != null && result.days != null) {
-            for (DaySchedule day : result.days) {
-                if (day.pairs != null) {
-                    for (String pair : day.pairs) {
-                        if (!pair.toLowerCase(ru).contains("пары не найдены")) total++;
-                    }
-                }
-            }
-        }
-
         TextView note = new TextView(this);
-        note.setText(week + "\nСайт БелГУ • " +
-                (result == null || result.days == null ? 0 : result.days.size()) +
-                " дней • " + pairCountText(total));
+        note.setText(week + "\nСайт БелГУ • " + pairCountText(lessons.total));
         note.setTextColor(textMuted);
         note.setTextSize(13);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
@@ -6011,19 +5642,9 @@ public class MainActivity extends Activity {
 
         addTeacherScheduleActionButtons(teacher);
 
-        if (result != null && result.days != null) {
-            for (DaySchedule day : result.days) {
-                List<String> realPairs = new ArrayList<>();
-                if (day.pairs != null) {
-                    for (String pair : day.pairs) {
-                        if (!pair.toLowerCase(ru).contains("пары не найдены")) realPairs.add(pair);
-                    }
-                }
-                addTeacherScheduleDayBlock(new DaySchedule(day.displayDate, day.dayName, day.fullText, realPairs, day.isToday));
-            }
-        }
+        for (DaySchedule day : lessons.days) addTeacherScheduleDayBlock(day);
 
-        if (total == 0) {
+        if (lessons.total == 0) {
             addTeacherMessage("Пары не найдены",
                     "На сайте БелГУ для этого преподавателя на выбранной неделе пары не найдены. "
                             + "Можно нажать «Обновить» или проверить другую неделю.");
@@ -6097,7 +5718,7 @@ public class MainActivity extends Activity {
         timeView.setTextColor(textMain);
         timeView.setTextSize(14);
         timeView.setTypeface(Typeface.DEFAULT_BOLD);
-        timeView.setGravity(Gravity.RIGHT);
+        timeView.setGravity(Gravity.END);
         LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         timeParams.setMargins(dp(10), 0, 0, 0);
         top.addView(timeView, timeParams);
@@ -6233,7 +5854,7 @@ public class MainActivity extends Activity {
         }
         easterEggOpen = true;
         if (easterEggImageView != null) {
-            easterEggImageView.setImageResource(getResources().getIdentifier("easter_egg", "drawable", getPackageName()));
+            easterEggImageView.setImageResource(R.drawable.easter_egg);
             easterEggImageView.setVisibility(View.VISIBLE);
         }
         showPanelWithMotion(easterEggPanel);
@@ -6256,7 +5877,7 @@ public class MainActivity extends Activity {
         easterEggPanel.setFocusable(true);
 
         easterEggImageView = new ImageView(this);
-        easterEggImageView.setImageResource(getResources().getIdentifier("easter_egg", "drawable", getPackageName()));
+        easterEggImageView.setImageResource(R.drawable.easter_egg);
         easterEggImageView.setAdjustViewBounds(true);
         easterEggImageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
         easterEggImageView.setVisibility(View.VISIBLE);
@@ -6415,33 +6036,6 @@ public class MainActivity extends Activity {
                 !schedule && !darkMode, !darkMode);
     }
 
-    private void setupWebView() {
-        WebSettings settings = hiddenWebView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(true);
-        settings.setLoadsImagesAutomatically(false);
-        settings.setBlockNetworkImage(true);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
-
-        hiddenWebView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                onGroupPageFinished(view, url);
-            }
-
-            @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                super.onReceivedError(view, request, error);
-                if (request != null && request.isForMainFrame()) {
-                    onGroupPageError(view, request.getUrl());
-                }
-            }
-        });
-    }
 
     private String resolvedGroupWeek(Calendar date) {
         return selectedGroupMonday == null ? automaticGroupWeek(date)
@@ -6470,6 +6064,7 @@ public class MainActivity extends Activity {
     }
 
     private void startGroupScheduleLoad(Calendar date, String displayWeek, String fetchWeek) {
+        cancelGroupLoad();
         int request = ++groupRequest;
         groupFetchWeek = fetchWeek;
         if (!groupDisplayedWeek.equals(displayWeek)) {
@@ -6480,8 +6075,6 @@ public class MainActivity extends Activity {
         }
         boolean otherWeek = !fetchWeek.equals(ScheduleDataHelper.weekKey(date, false));
         groupLoading = true;
-        groupExtractScheduled = false;
-        groupDirectRequest = false;
         updateGroupWeekNavigation(date);
         if (currentResult == null) {
             loadCachedSchedule();
@@ -6491,124 +6084,82 @@ public class MainActivity extends Activity {
         statusView.setContentDescription(null);
         statusView.setText(otherWeek ? "Загружаю неделю…" : "Проверяю расписание…");
         if (currentResult == null) summaryView.setText("");
-        try {
-            hiddenWebView.stopLoading();
-            if (otherWeek || selectedGroupMonday != null) {
-                // Rapid taps only send the request for the final selected week.
-                groupDirectRequest = true;
-                main.postDelayed(() -> {
-                    if (isDestroyed() || !groupLoading || request != groupRequest) return;
-                    groupDirectRequest = false;
-                    fetchGroupWeek(request);
-                }, 160L);
-            } else {
-                hiddenWebView.loadUrl(scheduleUrl);
-            }
-            main.postDelayed(() -> failGroupRequest(request, "Сайт БелГУ слишком долго отвечает."), 25000L);
-        } catch (Exception e) {
-            failGroupRequest(request, "Не удалось запустить загрузку расписания.");
+        // Taps in quick succession only fetch the final week. The normal path
+        // does not need to start WebView, execute scripts or download a full site.
+        groupCallbacks.postDelayed(() -> fetchGroupWeek(request), otherWeek || selectedGroupMonday != null ? 160L : 0L);
+        groupCallbacks.postDelayed(() -> failGroupRequest(request, "Сайт БелГУ слишком долго отвечает."), 25000L);
+    }
+
+    private boolean isGroupRequest(int request) {
+        return groupLoading && groupRequest == request && !isFinishing() && !isDestroyed();
+    }
+
+    private void cancelGroupLoad() {
+        groupCallbacks.removeCallbacksAndMessages(null);
+        if (groupTask != null) {
+            groupTask.cancel(true);
+            groupTask = null;
+        }
+        if (groupFallback != null) {
+            groupFallback.close();
+            groupFallback = null;
         }
     }
 
     private void fetchGroupWeek(int request) {
-        if (groupDirectRequest) return;
-        groupDirectRequest = true;
+        if (!isGroupRequest(request)) return;
         String group = scheduleGroup;
         String week = groupFetchWeek;
-        new Thread(() -> {
+        groupTask = groupLoader.submit(() -> {
             try {
                 SubjectSchedule.WeekCourses courses = new SubjectSchedule.WeekCourses(group, week);
                 String text = ScheduleDataHelper.fetchScheduleText(group, week,
                         (date, time, lesson, room, id) -> courses.add(lesson, id));
-                main.post(() -> acceptGroupSchedule(request, text, courses));
-            } catch (IOException e) {
-                main.post(() -> failGroupRequest(request, "Сайт БелГУ не вернул расписание за выбранную неделю."));
+                if (!Thread.currentThread().isInterrupted()) {
+                    groupCallbacks.post(() -> acceptGroupSchedule(request, text, courses));
+                }
+            } catch (java.net.UnknownHostException | java.net.ConnectException | java.net.SocketTimeoutException offline) {
+                groupCallbacks.post(() -> failGroupRequest(request, "Не удалось связаться с БелГУ. Проверь подключение."));
+            } catch (IOException | RuntimeException error) {
+                if (!Thread.currentThread().isInterrupted()) {
+                    groupCallbacks.post(() -> tryGroupPage(request, group, week));
+                }
             }
-        }, "BelGUGroupWeek").start();
+        });
     }
 
-    private boolean isGroupPage(Uri uri) {
-        return uri != null && "https".equalsIgnoreCase(uri.getScheme())
-                && "bsuedu.ru".equalsIgnoreCase(uri.getHost())
-                && ("/bsu/education/schedule/groups/index.php".equals(uri.getPath())
-                    || "/bsu/education/schedule/groups/".equals(uri.getPath()))
-                && scheduleGroup.equals(uri.getQueryParameter("group"));
-    }
-
-    private void onGroupPageFinished(WebView view, String url) {
-        if (view != hiddenWebView || url == null || !groupLoading || groupExtractScheduled || groupDirectRequest
-                || !isGroupPage(Uri.parse(url))) return;
-        groupExtractScheduled = true;
-        attemptExtract(groupRequest, 1);
-    }
-
-    private void onGroupPageError(WebView view, Uri url) {
-        if (view == hiddenWebView && !groupDirectRequest && isGroupPage(url)) {
-            failGroupRequest(groupRequest, "Не удалось открыть расписание на сайте БелГУ.");
+    private void tryGroupPage(int request, String group, String week) {
+        if (!isGroupRequest(request)) return;
+        if (!week.equals(ScheduleDataHelper.currentWeekKey())) {
+            failGroupRequest(request, "Сайт БелГУ не вернул расписание за выбранную неделю.");
+            return;
+        }
+        // Keep the original site route as a fallback if the table format changes.
+        statusView.setText("Проверяю на сайте БелГУ…");
+        try {
+            groupFallback = new GroupSchedulePage(this, group, week,
+                    (text, links) -> acceptGroupSchedule(request, text, links),
+                    () -> failGroupRequest(request, "Не удалось прочитать расписание группы на сайте БелГУ."));
+            groupFallback.open();
+        } catch (RuntimeException unavailable) {
+            failGroupRequest(request, "Не удалось открыть расписание на сайте БелГУ.");
         }
     }
 
     private void failGroupRequest(int request, String message) {
-        if (isDestroyed() || !groupLoading || request != groupRequest) return;
+        if (!isGroupRequest(request)) return;
         if (!groupFetchWeek.equals(groupDisplayedWeek)) {
             startGroupScheduleLoad(Calendar.getInstance(), groupDisplayedWeek, groupDisplayedWeek);
             return;
         }
         groupLoading = false;
+        cancelGroupLoad();
         showLoadFailure(message);
     }
 
-    private void attemptExtract(int request, int attempt) {
-        int delay = attempt == 1 ? 700 : 1300;
-        main.postDelayed(() -> {
-            if (isDestroyed() || !groupLoading || request != groupRequest || groupDirectRequest || hiddenWebView == null) return;
-            hiddenWebView.evaluateJavascript(buildGroupExtractScript(), value -> handleJsResult(value, request, attempt));
-        }, delay);
-    }
-
-    private void handleJsResult(String value, int request, int attempt) {
-        if (isDestroyed() || !groupLoading || request != groupRequest) return;
-        try {
-            String jsonString = new JSONArray("[" + value + "]").getString(0);
-            JSONObject object = new JSONObject(jsonString);
-            String loadedText = object.optString("text", "").trim();
-            boolean emptyWeek = object.optBoolean("empty", false);
-            if (isGroupPage(Uri.parse(object.optString("url"))) && (emptyWeek || object.optBoolean("ok", false))) {
-                String siteWeek = object.optString("week");
-                if (!siteWeek.isEmpty() && !groupFetchWeek.equals(siteWeek)) {
-                    fetchGroupWeek(request);
-                    return;
-                }
-                String text = emptyWeek ? ScheduleDataHelper.weekDate(groupFetchWeek, 0) + " Понедельник\nНет занятий" : loadedText;
-                if (ScheduleDataHelper.matchesWeek(text, groupFetchWeek)) {
-                    SubjectSchedule.WeekCourses courses = new SubjectSchedule.WeekCourses(scheduleGroup, groupFetchWeek);
-                    JSONArray links = object.optJSONArray("courses");
-                    for (int i = 0; links != null && i < links.length(); i++) {
-                        JSONArray item = links.optJSONArray(i);
-                        if (item == null) continue;
-                        String href = item.optString(1);
-                        if (href.startsWith(ScheduleDataHelper.COURSE_ADDRESS)) {
-                            courses.add(item.optString(0), href.substring(ScheduleDataHelper.COURSE_ADDRESS.length()));
-                        }
-                    }
-                    acceptGroupSchedule(request, text, courses);
-                    return;
-                }
-            }
-        } catch (Exception ignored) {
-            // The page may still be filling its schedule table.
-        }
-
-        if (attempt < MAX_EXTRACT_ATTEMPTS) {
-            statusView.setText("Жду ответ БелГУ…");
-            attemptExtract(request, attempt + 1);
-        } else {
-            failGroupRequest(request, "Сайт БелГУ не вернул расписание выбранной группы.");
-        }
-    }
-
     private void acceptGroupSchedule(int request, String text, SubjectSchedule.WeekCourses courses) {
-        if (isDestroyed() || !groupLoading || request != groupRequest) return;
+        if (!isGroupRequest(request)) return;
+        cancelGroupLoad();
         weekCourses = courses;
         String fetchedWeek = groupFetchWeek;
         String cached = ScheduleDataHelper.scheduleCache(this, scheduleGroup, true, fetchedWeek).text;
@@ -6644,20 +6195,6 @@ public class MainActivity extends Activity {
         return cleanupSection(text).replaceAll("(?iu)\\s*\\(сегодня\\)", "");
     }
 
-    private String buildGroupExtractScript() {
-        return "(function(){"
-                + "var table=document.querySelector('#schedule #shedule');"
-                + "var text=table?(table.innerText||'').trim():'';"
-                + "var week=document.getElementById('week');"
-                + "var values={url:location.href,text:text,week:week?week.getAttribute('name'):'',ok:/\\d{2}\\.\\d{2}\\.\\d{4}/.test(text)"
-                + "&&/\\d\\s*пара/i.test(text),empty:false};"
-                + "values.courses=table?Array.from(table.querySelectorAll('td#lesson a[href]'),"
-                + "function(a){return [a.textContent,a.href];}):[];"
-                + "var box=document.getElementById('schedule');"
-                + "values.empty=!!box&&!!table&&!values.ok&&Array.from(box.querySelectorAll('b,strong'))"
-                + ".some(function(el){return (el.textContent||'').trim().toLowerCase()==='нет занятий';});"
-                + "return JSON.stringify(values);})()";
-    }
 
     private ScheduleResult parseSchedule(String displayDate, String section) {
         String clean = cleanupSection(section);
@@ -6675,96 +6212,8 @@ public class MainActivity extends Activity {
         return new ScheduleResult(today == null ? displayDate : today.displayDate, clean, todayPairs, days);
     }
 
-    private List<DaySchedule> splitDays(String fullWeekText) {
-        List<DaySchedule> result = new ArrayList<>();
-
-        String prepared = fullWeekText.replaceAll(
-                "(?i)(?<!\\n)(\\d{2}\\.\\d{2}\\.\\d{4}\\s+(?:Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье))",
-                "\n$1"
-        );
-
-        Pattern dayPattern = Pattern.compile(
-                "(?i)(\\d{2}\\.\\d{2}\\.\\d{4})\\s+" +
-                        "(Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье)" +
-                        "(\\s*\\(сегодня\\))?"
-        );
-        Matcher matcher = dayPattern.matcher(prepared);
-
-        List<Integer> starts = new ArrayList<>();
-        List<String> dates = new ArrayList<>();
-        List<String> names = new ArrayList<>();
-        while (matcher.find()) {
-            starts.add(matcher.start());
-            dates.add(matcher.group(1));
-            names.add(matcher.group(2));
-        }
-
-        for (int i = 0; i < starts.size(); i++) {
-            int start = starts.get(i);
-            int end = (i + 1 < starts.size()) ? starts.get(i + 1) : prepared.length();
-            String block = prepared.substring(start, end).trim();
-            List<String> pairs = splitPairs(block);
-            boolean isActualToday = dates.get(i).equals(todayString());
-            result.add(new DaySchedule(dates.get(i), names.get(i), block, pairs, isActualToday));
-        }
-
-        return result;
-    }
-
     private DaySchedule findTodaySchedule(List<DaySchedule> days) {
-        String today = todayString();
-        for (DaySchedule day : days) {
-            if (today.equals(day.displayDate)) return day;
-        }
-
-        return null;
-    }
-
-    private String cleanupSection(String section) {
-        String text = section.replace((char) 160, ' ')
-                .replace((char) 8211, '-')
-                .replace((char) 8212, '-')
-                .replace("\r", "\n");
-        text = text.replaceAll("(?i)(?<!\\n)(\\d{2}\\.\\d{2}\\.\\d{4}\\s+(?:Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье))", "\n$1");
-        text = text.replaceAll("(?i)Нашли ошибку[\\s\\S]*$", "");
-        text = text.replaceAll("(?m)^\\s*Ссылка на расписание этой группы\\s*$", "");
-        text = text.replaceAll("(?m)^\\s*Группа\\s+\\d+\\s*$", "");
-        text = text.replaceAll("[ \\t]+", " ");
-        text = text.replaceAll("(?m)^\\s+|\\s+$", "");
-        text = text.replaceAll("\\n{2,}", "\n");
-        return text.trim();
-    }
-
-    private List<String> splitPairs(String section) {
-        List<String> pairs = new ArrayList<>();
-        String normalized = section.replace((char) 160, ' ')
-                .replace((char) 8211, '-')
-                .replace((char) 8212, '-')
-                .replace("\r", "\n")
-                .replaceAll("[ \\t]+", " ")
-                .replaceAll("\\n{2,}", "\n")
-                .trim();
-
-        Pattern pairPattern = Pattern.compile(
-                "(?is)(\\d\\s*пара)\\s+([0-2]?\\d:[0-5]\\d\\s*-\\s*[0-2]?\\d:[0-5]\\d)([\\s\\S]*?)(?=\\n?\\s*\\d\\s*пара\\s+[0-2]?\\d:[0-5]\\d|\\n?\\s*\\d{2}\\.\\d{2}\\.\\d{4}|$)");
-        Matcher matcher = pairPattern.matcher(normalized);
-        while (matcher.find()) {
-            String pairNumber = matcher.group(1).replaceAll("\\s+", " ").trim();
-            String time = matcher.group(2).replaceAll("\\s*-\\s*", " - ").trim();
-            String body = matcher.group(3).trim();
-
-            body = body.replaceAll("(?iu)(?<!\\p{L})преп\\.[ \\t]*:?[ \\t]*", "\nПреп.: ");
-            body = body.replaceAll("(?iu)(?<!\\p{L})ауд\\.[ \\t]*:?[ \\t]*", "\nАуд.: ");
-            body = body.replaceAll("(?i)Учебный корпус", "учебный корпус");
-            body = body.replaceAll("[ \\t]+", " ");
-            body = body.replaceAll("\\n\\s+", "\n");
-            body = body.replaceAll("\\n{2,}", "\n").trim();
-
-            String formatted = pairNumber + "  •  " + time;
-            if (!body.isEmpty()) formatted += "\n" + body;
-            pairs.add(formatted.trim());
-        }
-        return pairs;
+        return ScheduleDataHelper.findToday(days);
     }
 
     private void showSchedule(ScheduleResult result) {
@@ -7026,27 +6475,10 @@ public class MainActivity extends Activity {
         }
     }
 
-private boolean isCurrentPair(ParsedPair parsed) {
-    if (parsed == null || parsed.time == null) return false;
-
-    Matcher matcher = Pattern.compile("(\\d{1,2}):(\\d{2})\\s*-\\s*(\\d{1,2}):(\\d{2})").matcher(parsed.time);
-    if (!matcher.find()) return false;
-
-    try {
-        int start = Integer.parseInt(matcher.group(1)) * 60 + Integer.parseInt(matcher.group(2));
-        int end = Integer.parseInt(matcher.group(3)) * 60 + Integer.parseInt(matcher.group(4));
-
-        Calendar now = Calendar.getInstance();
-        int current = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
-
-        if (end < start) end += 24 * 60;
-        if (current < start && end >= 24 * 60) current += 24 * 60;
-
-        return current >= start && current <= end;
-    } catch (Exception ignored) {
-        return false;
+    private boolean isCurrentPair(ParsedPair parsed) {
+        int[] range = parsed == null ? null : ScheduleDataHelper.lessonTime(parsed.time);
+        return range != null && ScheduleDataHelper.isInProgress(range[0], range[1], ScheduleDataHelper.minutesNow());
     }
-}
 
 private String extractLessonTitle(ParsedPair parsed) {
     for (String line : parsed.lines) {
@@ -7103,7 +6535,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
     timeView.setTextColor(textMain);
     timeView.setTextSize(15);
     timeView.setTypeface(Typeface.DEFAULT_BOLD);
-    timeView.setGravity(Gravity.RIGHT);
+    timeView.setGravity(Gravity.END);
     LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
     timeParams.setMargins(dp(10), 0, 0, 0);
@@ -7606,7 +7038,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
     }
 
     private void openAuditoriumLink(String[] entry) {
-        showAuditoriumSchedulePanel(entry[0], entry[1], entry[2], false);
+        showAuditoriumSchedulePanel(entry[0], entry[1], entry[2], groupDisplayedWeek, false);
     }
 
 private void addBodyLine(LinearLayout parent, String text, boolean important, int color) {
@@ -7695,10 +7127,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
     }
 
     private boolean isHorkinaPlace(String place) {
-        String lower = place.toLowerCase(ru);
-        return lower.contains("универсальный") && lower.contains("спортив")
-                || lower.contains("уск")
-                || lower.contains("хоркин");
+        return ScheduleDataHelper.isHorkinaPlace(place);
     }
 
     private String formatBuildingValue(String building) {
@@ -7730,34 +7159,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             if (!line.isEmpty()) lines.add(line);
         }
         return new ParsedPair(pairName, time, lines);
-    }
-
-    private String prettifyLessonLine(String line) {
-        String clean = line.trim().replaceAll("\\s+", " ");
-        clean = clean.replace("Преп.:", "Преподаватель:");
-        clean = clean.replace("Ауд.:", "Аудитория:");
-        clean = clean.replace("Аудитория:", "Аудитория: ").replaceAll("Аудитория:\\s+", "Аудитория: ");
-        clean = clean.replace("Преподаватель:", "Преподаватель: ").replaceAll("Преподаватель:\\s+", "Преподаватель: ");
-
-        Matcher practice = Pattern.compile("(?i)^(пр\\.з\\.|лаб\\.)\\s*\\(п/г\\s*([^)]*)\\)\\s*(.+)$").matcher(clean);
-        if (practice.find()) {
-            String type = practice.group(1).toLowerCase(ru).startsWith("лаб") ? "Лабораторная" : "Практика";
-            String group = practice.group(2).replaceAll("\\s+", " ").trim();
-            String subject = practice.group(3).trim();
-            return type + " • " + group + " • " + subject;
-        }
-
-        Matcher exam = Pattern.compile("(?i)^(дифф\\.?\\s*зач\\.?|диф\\.?\\s*зач\\.?|зач\\.?)\\s*(.+)$").matcher(clean);
-        if (exam.find()) {
-            String type = exam.group(1).toLowerCase(ru).contains("ди") ? "Дифф. зачёт" : "Зачёт";
-            return type + " • " + exam.group(2).trim();
-        }
-
-        Matcher lecture = Pattern.compile("(?i)^лек\\.\\s*(.+)$").matcher(clean);
-        if (lecture.find()) {
-            return "Лекция • " + lecture.group(1).trim();
-        }
-        return clean;
     }
 
     private boolean isLessonLine(String line) {
@@ -7796,82 +7197,157 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
-    private void registerUpdateDownloadReceiver() {
-        updateDownloadReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                if (!DownloadManager.ACTION_DOWNLOAD_COMPLETE.equals(intent.getAction())) return;
-                long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
-                if (id != updateDownloadId) return;
-                handleDownloadedUpdate(id);
-            }
-        };
+    private static final class UpdateState {
+        UpdateJob<UpdateInfo> check;
+        boolean manual;
+        UpdateInfo release;
+        UpdateJob<File> download;
+        String tag = "";
+        String url = "";
+        boolean progressVisible;
+        Uri ready;
+    }
 
-        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(updateDownloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(updateDownloadReceiver, filter);
+    @Override
+    public Object onRetainNonConfigurationInstance() {
+        return updates;
+    }
+
+    private void restoreUpdates() {
+        Object retained = getLastNonConfigurationInstance();
+        if (!(retained instanceof UpdateState)) return;
+        updates = (UpdateState) retained;
+        if (updates.check != null) {
+            showUpdateChecking();
+        } else if (updates.release != null) {
+            showUpdateResult(updates.release, updates.manual);
+        } else if (updates.progressVisible) {
+            if (updates.ready != null) showUpdateDownloadReady(updates.ready, updates.tag);
+            else showUpdateDownloadProgressDialog(updates.tag);
         }
+        if (updates.check != null || updates.download != null) observeUpdate();
+    }
+
+    private void disposeUpdates() {
+        main.removeCallbacks(updateObserver);
+        if (!isChangingConfigurations()) {
+            if (updates.check != null) updates.check.cancel();
+            if (updates.download != null) updates.download.cancel();
+        }
+        // Dismiss callbacks from this window must not alter the state handed to the new Activity.
+        updates = new UpdateState();
+        if (updateCheckingDialog != null) updateCheckingDialog.dismiss();
+        if (updateResultDialog != null) updateResultDialog.dismiss();
+        if (updateMessageDialog != null) updateMessageDialog.dismiss();
+        if (updateProgressDialog != null) updateProgressDialog.dismiss();
     }
 
     private void checkForUpdates(boolean manual) {
-        if (updateCheckInFlight) return;
+        if (isFinishing() || isDestroyed() || updates.check != null) return;
+        if (updates.download != null) {
+            if (manual) showUpdateDownloadProgressDialog(updates.tag);
+            return;
+        }
         String owner = getString(R.string.github_owner).trim();
         String repo = getString(R.string.github_repo).trim();
 
         if (owner.isEmpty() || PLACEHOLDER_OWNER.equals(owner) || repo.isEmpty()) {
-            appAlert()
+            updateMessageDialog = appAlert()
                     .setTitle("GitHub ещё не настроен")
-                    .setMessage("Создай репозиторий на GitHub, потом в файле res/values/strings.xml замени github_owner на свой ник GitHub, а github_repo на название репозитория.")
+                    .setMessage("Не указан репозиторий с обновлениями приложения.")
                     .setPositiveButton("Понятно", null)
                     .show();
             return;
         }
 
+        boolean debug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        String version = currentVersionName();
+        updates.manual = manual;
+        updates.check = new UpdateJob<>(job -> fetchLatestRelease(job, owner, repo, version, debug));
+        showUpdateChecking();
+        observeUpdate();
+    }
+
+    private void showUpdateChecking() {
         if (updateButton != null) {
             updateButton.setEnabled(false);
             updateButton.setText("Проверка...");
         }
-        updateCheckInFlight = true;
-        if (manual) {
-            LinearLayout content = dialogContent("Проверяю обновления", "↻");
-            ProgressBar indicator = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-            indicator.setIndeterminateTintList(ColorStateList.valueOf(greenDark));
-            indicator.setIndeterminate(true);
-            content.addView(indicator, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(11)));
-            updateCheckingDialog = createContentDialog(content);
-            updateCheckingDialog.show();
-        }
-
-        new Thread(() -> {
-            try {
-                UpdateInfo updateInfo = fetchLatestRelease(owner, repo);
-                main.post(() -> showUpdateResult(updateInfo, manual));
-            } catch (Exception e) {
-                main.post(() -> {
-                    boolean showError = manual && updateCheckingDialog != null && updateCheckingDialog.isShowing();
-                    restoreUpdateButton();
-                    if (showError && !isFinishing() && !isDestroyed()) {
-                        appAlert()
-                                .setTitle("Не удалось проверить обновления")
-                                .setMessage(e.getMessage() == null ? "Ошибка сети или GitHub. Попробуй позже или установи APK вручную." : e.getMessage())
-                                .setPositiveButton("ОК", null)
-                                .show();
-                    }
-                });
-            }
-        }).start();
+        if (!updates.manual) return;
+        LinearLayout content = dialogContent("Проверяю обновления", "↻");
+        ProgressBar indicator = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        indicator.setIndeterminateTintList(ColorStateList.valueOf(greenDark));
+        indicator.setIndeterminate(true);
+        content.addView(indicator, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(11)));
+        updateCheckingDialog = createContentDialog(content);
+        updateCheckingDialog.setOnCancelListener(dialog -> {
+            if (dialog != updateCheckingDialog || updates.check == null) return;
+            updates.check.cancel();
+            updates.check = null;
+            main.removeCallbacks(updateObserver);
+            restoreUpdateButton();
+        });
+        updateCheckingDialog.show();
     }
 
-    private UpdateInfo fetchLatestRelease(String owner, String repo) throws Exception {
+    private void observeUpdate() {
+        main.removeCallbacks(updateObserver);
+        if (isFinishing() || isDestroyed()) return;
+        UpdateJob<UpdateInfo> check = updates.check;
+        UpdateJob<File> download = updates.download;
+        if (check != null && check.done) {
+            updates.check = null;
+            boolean display = !updates.manual || (updateCheckingDialog != null && updateCheckingDialog.isShowing());
+            restoreUpdateButton();
+            if (!display) return;
+            if (check.error == null) {
+                showUpdateResult(check.result, updates.manual);
+            } else if (updates.manual) {
+                updateMessageDialog = appAlert()
+                        .setTitle("Не удалось проверить обновления")
+                        .setMessage(check.error.getMessage() == null ? "Проверь подключение к интернету и попробуй позже." : check.error.getMessage())
+                        .setPositiveButton("ОК", null)
+                        .show();
+            }
+            return;
+        }
+        if (download != null && download.done) {
+            updates.download = null;
+            if (download.error != null) {
+                clearFailedUpdateIfSaved(updates.tag, updates.url);
+                String reason = download.error.getMessage();
+                if (updates.progressVisible) {
+                    if (updateProgressDialog != null) updateProgressDialog.dismiss();
+                    showDownloadOpenError(reason == null ? "Не удалось скачать APK." : "Не удалось скачать APK. " + reason);
+                } else {
+                    Toast.makeText(this, "Не удалось скачать обновление.", Toast.LENGTH_SHORT).show();
+                }
+            } else {
+                updateDownloadId = -1;
+                saveUpdateDownload(-1L, updates.tag, updates.url, download.result.getAbsolutePath());
+                if (updates.progressVisible) {
+                    showUpdateDownloadReady(uriForApkFile(download.result), updates.tag);
+                } else {
+                    Toast.makeText(this, "APK скачан. Открой «Обновить» для установки.", Toast.LENGTH_LONG).show();
+                }
+            }
+            return;
+        }
+        if (download != null) {
+            updateDirectProgressUi(download.downloaded, download.total, updates.tag, download.status);
+        }
+        if (download != null || check != null) main.postDelayed(updateObserver, 220);
+    }
+
+    private static UpdateInfo fetchLatestRelease(UpdateJob<UpdateInfo> job, String owner, String repo,
+                                                 String version, boolean debug) throws Exception {
         URL url = new URL("https://api.github.com/repos/" + owner + "/" + repo + "/releases/latest");
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        HttpURLConnection connection = job.connect(url);
         connection.setRequestMethod("GET");
         connection.setRequestProperty("Accept", "application/vnd.github+json");
         connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
-        connection.setRequestProperty("User-Agent", "BelGUScheduleApp/" + currentVersionName());
+        connection.setRequestProperty("User-Agent", "BelGUScheduleApp/" + version);
         connection.setRequestProperty("Cache-Control", "no-cache");
         connection.setConnectTimeout(12000);
         connection.setReadTimeout(12000);
@@ -7881,9 +7357,9 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             if (code == 404) {
                 throw new Exception("Релизов не найдено. На GitHub нужно создать Release и прикрепить APK.");
             }
-            if (code == 403) {
-                return fetchLatestReleaseFallback(owner, repo,
-                        "GitHub API временно не дал доступ к проверке (HTTP 403). Использую запасной способ через страницу Releases.");
+            if (code == 403 || code == 429) {
+                return fetchLatestReleaseFallback(job, owner, repo, version, debug,
+                        "Список изменений доступен на странице релиза GitHub.");
             }
             if (code < 200 || code >= 300) {
                 String error = readHttpBody(connection, true);
@@ -7893,23 +7369,31 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             String response = readHttpBody(connection, false);
 
             JSONObject release = new JSONObject(response);
-            String tag = release.optString("tag_name", "");
+            String tag = release.optString("tag_name", "").trim();
+            if (!UpdateRelease.validVersion(tag)) throw new IOException("Не удалось определить версию релиза.");
             String name = release.optString("name", tag);
-            String body = release.optString("body", "");
+            String body = release.isNull("body") ? "" : release.optString("body", "");
             String htmlUrl = release.optString("html_url", "");
-            String apkUrl = selectUpdateApk(owner, repo, release.optJSONArray("assets"));
+            JSONArray assets = release.optJSONArray("assets");
+            List<String> urls = new ArrayList<>();
+            for (int i = 0; assets != null && i < assets.length(); i++) {
+                JSONObject asset = assets.optJSONObject(i);
+                if (asset != null) urls.add(asset.optString("browser_download_url", ""));
+            }
+            String apkUrl = UpdateRelease.selectUpdateApk(owner, repo, tag, debug, urls, Build.SUPPORTED_ABIS);
             return new UpdateInfo(tag, name, body, htmlUrl, apkUrl);
         } finally {
             connection.disconnect();
         }
     }
 
-    private UpdateInfo fetchLatestReleaseFallback(String owner, String repo, String reason) throws Exception {
+    private static UpdateInfo fetchLatestReleaseFallback(UpdateJob<UpdateInfo> job, String owner, String repo,
+                                                         String version, boolean debug, String reason) throws Exception {
         URL url = new URL("https://github.com/" + owner + "/" + repo + "/releases/latest");
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        HttpURLConnection connection = job.connect(url);
         connection.setRequestMethod("GET");
         connection.setInstanceFollowRedirects(false);
-        connection.setRequestProperty("User-Agent", "BelGUScheduleApp/" + currentVersionName());
+        connection.setRequestProperty("User-Agent", "BelGUScheduleApp/" + version);
         connection.setRequestProperty("Accept", "text/html,application/xhtml+xml");
         connection.setRequestProperty("Cache-Control", "no-cache");
         connection.setConnectTimeout(12000);
@@ -7926,33 +7410,29 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             connection.disconnect();
         }
 
-        if (tag.isEmpty()) {
+        if (!UpdateRelease.validVersion(tag)) {
             throw new Exception(reason + "\nНе удалось определить последний тег релиза.");
         }
 
         String htmlUrl = "https://github.com/" + owner + "/" + repo + "/releases/tag/" + Uri.encode(tag);
-        return new UpdateInfo(tag, tag, reason, htmlUrl, fetchReleaseAssets(owner, repo, tag));
+        return new UpdateInfo(tag, tag, reason, htmlUrl, fetchReleaseAssets(job, owner, repo, tag, debug));
     }
 
-    private String fetchReleaseAssets(String owner, String repo, String tag) {
+    private static String fetchReleaseAssets(UpdateJob<UpdateInfo> job, String owner, String repo,
+                                             String tag, boolean debug) {
         HttpURLConnection connection = null;
         try {
             String base = "https://github.com/" + owner + "/" + repo + "/releases/";
-            connection = (HttpURLConnection) new URL(base + "expanded_assets/" + Uri.encode(tag)).openConnection();
+            connection = job.connect(new URL(base + "expanded_assets/" + Uri.encode(tag)));
             connection.setConnectTimeout(10000);
             connection.setReadTimeout(10000);
             if (connection.getResponseCode() != 200) return "";
             String prefix = "/" + owner + "/" + repo + "/releases/download/";
             Pattern assetLink = Pattern.compile("(?i)href=\"(" + Pattern.quote(prefix) + "[^\"]+?\\.apk)\"");
             Matcher matches = assetLink.matcher(readHttpBody(connection, false));
-            JSONArray assets = new JSONArray();
-            while (matches.find()) {
-                String path = matches.group(1);
-                assets.put(new JSONObject()
-                        .put("name", Uri.decode(path.substring(path.lastIndexOf('/') + 1)))
-                        .put("browser_download_url", "https://github.com" + path));
-            }
-            return selectUpdateApk(owner, repo, assets);
+            List<String> urls = new ArrayList<>();
+            while (matches.find()) urls.add("https://github.com" + matches.group(1));
+            return UpdateRelease.selectUpdateApk(owner, repo, tag, debug, urls, Build.SUPPORTED_ABIS);
         } catch (Exception ignored) {
             return "";
         } finally {
@@ -7960,65 +7440,26 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         }
     }
 
-    private String selectUpdateApk(String owner, String repo, JSONArray assets) {
-        if (assets == null) return "";
-        boolean debugApp = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
-        String basePath = "/" + owner + "/" + repo + "/releases/download/";
-        String selected = "";
-        int bestScore = -1;
-        boolean ambiguous = false;
-        for (int i = 0; i < assets.length(); i++) {
-            JSONObject asset = assets.optJSONObject(i);
-            if (asset == null) continue;
-            String name = asset.optString("name").toLowerCase(Locale.ROOT);
-            String url = asset.optString("browser_download_url");
-            Uri address = Uri.parse(url);
-            String path = address.getPath();
-            if (!name.endsWith(".apk") || !"https".equals(address.getScheme())
-                    || !"github.com".equalsIgnoreCase(address.getHost()) || path == null
-                    || !path.toLowerCase(Locale.ROOT).startsWith(basePath.toLowerCase(Locale.ROOT))) continue;
-
-            boolean isDebug = name.contains("-debug");
-            boolean isRelease = name.contains("-release");
-            int score = (debugApp ? isDebug : isRelease) ? 4 : 0;
-            if (name.startsWith("belguscheduleapp-") || name.equals("app-debug.apk")
-                    || name.equals("app-release.apk")) score++;
-            if (score > bestScore) {
-                bestScore = score;
-                selected = url;
-                ambiguous = false;
-            } else if (score == bestScore && !selected.equals(url)) {
-                ambiguous = true;
-            }
-        }
-        return ambiguous ? "" : selected;
-    }
-
-    private String extractReleaseTag(String text) {
+    private static String extractReleaseTag(String text) {
         if (text == null) return "";
-        Matcher matcher = Pattern.compile("/releases/tag/([^\\s<>?#]+)").matcher(text);
-        if (matcher.find()) return matcher.group(1).trim();
+        Matcher matcher = Pattern.compile("/releases/tag/([^\\s<>?#/\"\']+)").matcher(text);
+        if (matcher.find()) return Uri.decode(matcher.group(1)).trim();
         return "";
     }
 
-    private String readHttpBody(HttpURLConnection connection, boolean error) {
-        try {
-            InputStream stream = error ? connection.getErrorStream() : connection.getInputStream();
-            if (stream == null) return "";
-            BufferedReader reader = new BufferedReader(new InputStreamReader(stream));
+    private static String readHttpBody(HttpURLConnection connection, boolean error) throws IOException {
+        InputStream stream = error ? connection.getErrorStream() : connection.getInputStream();
+        if (stream == null) return "";
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
             StringBuilder builder = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                builder.append(line);
-            }
-            reader.close();
+            char[] buffer = new char[8192];
+            int count;
+            while ((count = reader.read(buffer)) != -1) builder.append(buffer, 0, count);
             return builder.toString();
-        } catch (Exception ignored) {
-            return "";
         }
     }
 
-    private String trimErrorMessage(String error) {
+    private static String trimErrorMessage(String error) {
         if (error == null) return "";
         String clean = error.replace("\\n", " ").replace("\\r", " ").trim();
         if (clean.length() > 220) clean = clean.substring(0, 220) + "...";
@@ -8026,13 +7467,12 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
     }
 
     private void showUpdateResult(UpdateInfo updateInfo, boolean manual) {
-        boolean showResult = !manual || (updateCheckingDialog != null && updateCheckingDialog.isShowing());
-        restoreUpdateButton();
-        if (!showResult || isFinishing() || isDestroyed()) return;
+        if (isFinishing() || isDestroyed()) return;
 
         String currentVersion = currentVersionName();
-        boolean hasUpdate = compareVersions(updateInfo.tagName, currentVersion) > 0;
+        boolean hasUpdate = UpdateRelease.compareVersions(updateInfo.tagName, currentVersion) > 0;
         if (!hasUpdate && !manual) return;
+        updates.release = updateInfo;
 
         LinearLayout content = dialogContent(hasUpdate ? "Доступно обновление" : "Обновлений нет",
                 hasUpdate ? "↑" : "✓");
@@ -8040,7 +7480,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         addVersionRow(content, "Последний релиз GitHub", updateInfo.tagName, false);
         if (hasUpdate) {
             TextView description = new TextView(this);
-            String body = trimReleaseBody(updateInfo.body);
+            String body = UpdateRelease.notes(updateInfo.body);
             if (updateInfo.apkUrl.isEmpty()) body += "\n\nПодходящий APK можно проверить на странице релиза.";
             description.setText(body);
             description.setTextColor(textMuted);
@@ -8049,12 +7489,18 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             content.addView(description);
         }
 
-        AlertDialog dialog = createContentDialog(content);
+        // Keep the actions within reach even when the release notes span several screens.
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        ScrollView details = new ScrollView(this);
+        details.addView(content);
+        panel.addView(details, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        AlertDialog dialog = appAlert().setView(panel).create();
         LinearLayout actions = new LinearLayout(this);
         LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        actionsParams.setMargins(0, dp(8), 0, 0);
-        content.addView(actions, actionsParams);
+        actionsParams.setMargins(dp(20), dp(6), dp(20), dp(17));
+        panel.addView(actions, actionsParams);
 
         if (!updateInfo.htmlUrl.isEmpty()) {
             LinearLayout.LayoutParams linkParams = new LinearLayout.LayoutParams(0, -2, 1);
@@ -8064,9 +7510,17 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         }
         boolean canDownload = hasUpdate && !updateInfo.apkUrl.isEmpty();
         actions.addView(dialogAction(canDownload ? "Скачать" : "Готово", true, () -> {
+            updates.release = null;
             dialog.dismiss();
             if (canDownload) downloadUpdateApk(updateInfo.apkUrl, updateInfo.tagName);
         }), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        updateResultDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (updateResultDialog == d) {
+                updateResultDialog = null;
+                updates.release = null;
+            }
+        });
         dialog.show();
     }
 
@@ -8104,7 +7558,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
     }
 
     private void restoreUpdateButton() {
-        updateCheckInFlight = false;
         if (updateCheckingDialog != null) {
             updateCheckingDialog.dismiss();
             updateCheckingDialog = null;
@@ -8117,208 +7570,102 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
     private void downloadUpdateApk(String apkUrl, String tagName) {
         if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-            appAlert()
+            updateMessageDialog = appAlert()
                     .setTitle("Нужно разрешение")
-                    .setMessage("Чтобы приложение могло открыть установщик APK, разреши установку из этого источника. После этого снова нажми «Обновления».")
+                    .setMessage("Чтобы открыть установщик APK, разреши установку из этого источника. Затем вернись в приложение и снова нажми «Обновить».")
                     .setPositiveButton("Открыть настройки", (d, which) -> openUnknownSourcesSettings())
                     .setNegativeButton("Отмена", null)
                     .show();
             return;
         }
 
-        if (tryOpenExistingDownloadedApk(tagName, apkUrl)) {
+        if (updates.download != null) {
+            showUpdateDownloadProgressDialog(updates.tag);
             return;
         }
 
-        if (updateDirectDownloading) {
-            showUpdateDownloadProgressDialog(currentDownloadTag);
-            return;
-        }
-
-        startDirectApkDownload(apkUrl, tagName);
-    }
-
-    private void handleDownloadedUpdate(long id) {
-        try {
-            DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-            if (manager == null) return;
-
-            DownloadManager.Query query = new DownloadManager.Query().setFilterById(id);
-            Cursor cursor = manager.query(query);
-            if (cursor == null) return;
-
-            try {
-                if (!cursor.moveToFirst()) return;
-
-                int statusIndex = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS);
-                int status = cursor.getInt(statusIndex);
-
-                if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                    Uri apkUri = getDownloadedApkUri(manager, cursor, id);
-                    if (apkUri != null) {
-                        String tag = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_UPDATE_DOWNLOAD_TAG, "новая версия");
-                        showUpdateDownloadReady(apkUri, tag);
-                    } else {
-                        showDownloadOpenError("APK скачан, но система не отдала ссылку на файл. Открой APK из уведомления загрузки.");
-                    }
-                } else if (status == DownloadManager.STATUS_FAILED) {
-                    stopUpdateProgressPolling();
-                    showDownloadOpenError("Обновление не скачалось. Проверь интернет и попробуй ещё раз.");
-                }
-            } finally {
-                cursor.close();
-            }
-        } catch (Exception e) {
-            stopUpdateProgressPolling();
-            showDownloadOpenError("Не удалось обработать скачанный APK: " + (e.getMessage() == null ? "неизвестная ошибка" : e.getMessage()));
-        }
-    }
-
-    private boolean tryOpenExistingDownloadedApk(String tagName, String apkUrl) {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        String savedTag = prefs.getString(KEY_UPDATE_DOWNLOAD_TAG, "");
-        String savedUrl = prefs.getString(KEY_UPDATE_DOWNLOAD_URL, "");
-        String savedPath = prefs.getString(KEY_UPDATE_FILE_PATH, "");
-
-        if (updateDirectDownloading && tagName.equals(currentDownloadTag) && apkUrl.equals(currentDownloadUrl)) {
-            showUpdateDownloadProgressDialog(tagName);
-            return true;
-        }
-
-        if (tagName.equals(savedTag) && apkUrl.equals(savedUrl) && savedPath != null && !savedPath.isEmpty()) {
-            File file = new File(savedPath);
-            if (validateUpdateApk(file) == null) {
-                showUpdateDownloadReady(uriForApkFile(file), tagName);
-                return true;
+        boolean sameRelease = isSavedUpdate(prefs, tagName, apkUrl);
+        String cachedPath = sameRelease ? prefs.getString(KEY_UPDATE_FILE_PATH, "") : "";
+        long savedId = sameRelease ? updateDownloadId : -1;
+        updates.ready = null;
+        updates.tag = tagName;
+        updates.url = apkUrl;
+        Context app = getApplicationContext();
+        String version = currentVersionName();
+        updates.download = new UpdateJob<>(job -> {
+            if (cachedPath != null && !cachedPath.isEmpty()) {
+                File cached = new File(cachedPath);
+                job.status = "Проверяю сохранённый APK...";
+                if (validateUpdateApk(app, cached) == null) return cached;
             }
-            try { if (file.exists()) file.delete(); } catch (Exception ignored) {}
-            clearSavedUpdateDownload();
-        }
-
-        long savedId = prefs.getLong(KEY_UPDATE_DOWNLOAD_ID, -1L);
-        if (savedId <= 0 || !tagName.equals(savedTag) || !apkUrl.equals(savedUrl)) {
-            return false;
-        }
-
-        try {
-            DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-            if (manager == null) return false;
-
-            DownloadManager.Query query = new DownloadManager.Query().setFilterById(savedId);
-            Cursor cursor = manager.query(query);
-            if (cursor == null) return false;
-
-            try {
-                if (!cursor.moveToFirst()) {
-                    clearSavedUpdateDownload();
-                    return false;
-                }
-
-                int statusIndex = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS);
-                int status = cursor.getInt(statusIndex);
-
-                if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                    Uri apkUri = getDownloadedApkUri(manager, cursor, savedId);
-                    if (apkUri != null) {
-                        updateDownloadId = savedId;
-                        showUpdateDownloadReady(apkUri, tagName);
-                        return true;
-                    }
-                }
-
-                clearSavedUpdateDownload();
-                return false;
-            } finally {
-                cursor.close();
+            if (savedId > 0) {
+                File previous = resumeSystemDownload(job, app, savedId, tagName);
+                if (previous != null) return previous;
             }
-        } catch (Exception ignored) {
-            clearSavedUpdateDownload();
-            return false;
-        }
-    }
-
-    private void startDirectApkDownload(String apkUrl, String tagName) {
-        downloadedUpdateUri = null;
-        updateDownloadId = -1L;
-        currentDownloadTag = tagName;
-        currentDownloadUrl = apkUrl;
-        updateDirectDownloading = true;
-        saveUpdateDownload(-1L, tagName, apkUrl, "");
-
-        showUpdateDownloadProgressDialog(tagName);
-        updateDirectProgressUi(0, -1, tagName, "Подключаюсь к GitHub...");
-
-        new Thread(() -> {
-            File apkFile = null;
-            HttpURLConnection connection = null;
+            job.status = "Подключаюсь к GitHub...";
+            HttpURLConnection connection = openDownloadConnection(job, new URL(apkUrl), 0, version);
             try {
-                URL url = new URL(apkUrl);
-                connection = openDownloadConnection(url, 0);
-
                 int code = connection.getResponseCode();
-                if (code < 200 || code >= 300) {
-                    throw new Exception("GitHub вернул HTTP " + code);
-                }
-
+                if (code != HttpURLConnection.HTTP_OK) throw new IOException("GitHub вернул HTTP " + code);
                 long total = Build.VERSION.SDK_INT >= 24 ? connection.getContentLengthLong() : connection.getContentLength();
-
-                apkFile = createUpdateApkFile(tagName);
-                long downloaded = 0;
-                long lastUi = 0;
-
-                try (InputStream input = connection.getInputStream();
-                     FileOutputStream output = new FileOutputStream(apkFile, false)) {
-                    byte[] buffer = new byte[32 * 1024];
-                    int read;
-                    while ((read = input.read(buffer)) != -1) {
-                        output.write(buffer, 0, read);
-                        downloaded += read;
-                        long now = System.currentTimeMillis();
-                        if (now - lastUi > 220 || (total > 0 && downloaded >= total)) {
-                            long progress = downloaded;
-                            main.post(() -> {
-                                if (!isDestroyed()) updateDirectProgressUi(progress, total, tagName, null);
-                            });
-                            lastUi = now;
-                        }
-                    }
+                try (InputStream input = connection.getInputStream()) {
+                    return copyAndCheckApk(job, app, tagName, input, total);
                 }
-
-                if (total > 0 && total != downloaded) throw new IOException("APK скачан не полностью.");
-                String invalidApk = validateUpdateApk(apkFile);
-                if (invalidApk != null) throw new IOException(invalidApk);
-
-                File finalFile = apkFile;
-                main.post(() -> {
-                    updateDirectDownloading = false;
-                    saveUpdateDownload(-1L, tagName, apkUrl, finalFile.getAbsolutePath());
-                    if (!isDestroyed() && !isFinishing()) {
-                        showUpdateDownloadReady(uriForApkFile(finalFile), tagName);
-                    }
-                });
-            } catch (Exception e) {
-                if (apkFile != null && apkFile.exists()) apkFile.delete();
-                String message = e.getMessage() == null ? "Ошибка загрузки APK." : e.getMessage();
-                main.post(() -> {
-                    updateDirectDownloading = false;
-                    if (!isDestroyed() && !isFinishing()) showDownloadOpenError("Не удалось скачать APK: " + message);
-                });
             } finally {
-                if (connection != null) connection.disconnect();
+                connection.disconnect();
             }
-        }).start();
+        });
+        showUpdateDownloadProgressDialog(tagName);
+        observeUpdate();
     }
 
-    private String validateUpdateApk(File file) {
+    // Early releases delegated downloads to Android. Cancelling this observer must leave those jobs intact.
+    private static File resumeSystemDownload(UpdateJob<File> job, Context app, long id, String tag) throws Exception {
+        DownloadManager manager = (DownloadManager) app.getSystemService(DOWNLOAD_SERVICE);
+        if (manager == null) return null;
+        DownloadManager.Query query = new DownloadManager.Query().setFilterById(id);
+        while (true) {
+            job.checkCancelled();
+            try (Cursor cursor = manager.query(query)) {
+                if (cursor == null || !cursor.moveToFirst()) return null;
+                int status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                if (status == DownloadManager.STATUS_FAILED) return null;
+                if (status == DownloadManager.STATUS_SUCCESSFUL) break;
+                job.status = status == DownloadManager.STATUS_PAUSED ? "Загрузка приостановлена" : null;
+                job.downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                job.total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+            }
+            Thread.sleep(800);
+        }
+        try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(manager.openDownloadedFile(id))) {
+            return copyAndCheckApk(job, app, tag, input, -1L);
+        }
+    }
+
+    private static File copyAndCheckApk(UpdateJob<File> job, Context app, String tag,
+                                        InputStream input, long total) throws IOException {
+        job.temporary = createUpdateApkFile(app, tag);
+        job.status = null;
+        try (FileOutputStream output = new FileOutputStream(job.temporary)) {
+            job.copy(input, output, total);
+        }
+        job.status = "Проверяю APK...";
+        String invalid = validateUpdateApk(app, job.temporary);
+        if (invalid != null) throw new IOException(invalid);
+        return job.temporary;
+    }
+
+    private static String validateUpdateApk(Context app, File file) {
         if (file == null || !file.isFile() || file.length() == 0) return "Файл APK пуст или недоступен.";
         try {
-            PackageManager manager = getPackageManager();
+            PackageManager manager = app.getPackageManager();
             int flags = Build.VERSION.SDK_INT >= 28
                     ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
             PackageInfo archive = manager.getPackageArchiveInfo(file.getAbsolutePath(), flags);
             if (archive == null) return "Не удалось прочитать APK.";
-            if (!getPackageName().equals(archive.packageName)) return "Этот APK предназначен для другого приложения.";
-            PackageInfo installed = manager.getPackageInfo(getPackageName(), flags);
+            if (!app.getPackageName().equals(archive.packageName)) return "Этот APK предназначен для другого приложения.";
+            PackageInfo installed = manager.getPackageInfo(app.getPackageName(), flags);
             long newCode = Build.VERSION.SDK_INT >= 28 ? archive.getLongVersionCode() : archive.versionCode;
             long oldCode = Build.VERSION.SDK_INT >= 28 ? installed.getLongVersionCode() : installed.versionCode;
             if (newCode <= oldCode) return "В APK уже установленная или более старая версия.";
@@ -8343,26 +7690,26 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         }
     }
 
-    private File createUpdateApkFile(String tagName) throws Exception {
-        String fileName = "BelGUScheduleApp-" + cleanFileName(tagName) + ".apk";
+    private static File createUpdateApkFile(Context app, String tagName) throws IOException {
+        String prefix = "BelGUScheduleApp-" + cleanFileName(tagName.substring(0, Math.min(64, tagName.length()))) + "-";
 
-        File base = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        File base = app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
         File dir = base == null ? null : new File(base, "updates");
         if (dir != null && (dir.exists() || dir.mkdirs())) {
-            return new File(dir, fileName);
+            return File.createTempFile(prefix, ".apk", dir);
         }
 
-        dir = new File(getFilesDir(), "updates");
+        dir = new File(app.getFilesDir(), "updates");
         if (dir.exists() || dir.mkdirs()) {
-            return new File(dir, fileName);
+            return File.createTempFile(prefix, ".apk", dir);
         }
 
-        dir = new File(getCacheDir(), "updates");
+        dir = new File(app.getCacheDir(), "updates");
         if (dir.exists() || dir.mkdirs()) {
-            return new File(dir, fileName);
+            return File.createTempFile(prefix, ".apk", dir);
         }
 
-        throw new Exception("Не удалось создать папку для APK во внутренней памяти приложения");
+        throw new IOException("Не удалось создать папку для APK во внутренней памяти приложения.");
     }
 
     private Uri uriForApkFile(File file) {
@@ -8373,23 +7720,31 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         return Uri.parse("content://" + getPackageName() + ".apkprovider/update.apk");
     }
 
-    private HttpURLConnection openDownloadConnection(URL url, int redirectCount) throws Exception {
+    private static HttpURLConnection openDownloadConnection(UpdateJob<File> job, URL url,
+                                                            int redirectCount, String version) throws Exception {
         if (redirectCount > 6) throw new Exception("Слишком много перенаправлений при скачивании");
         String host = url.getHost().toLowerCase(Locale.ROOT);
-        if (!"https".equalsIgnoreCase(url.getProtocol())
+        if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getUserInfo() != null
+                || (url.getPort() != -1 && url.getPort() != 443)
                 || (!host.equals("github.com") && !host.endsWith(".githubusercontent.com"))) {
             throw new IOException("GitHub перенаправил загрузку на неподдерживаемый адрес.");
         }
 
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        HttpURLConnection connection = job.connect(url);
         connection.setInstanceFollowRedirects(false);
         connection.setRequestMethod("GET");
-        connection.setRequestProperty("User-Agent", "BelGUScheduleApp/" + currentVersionName());
+        connection.setRequestProperty("User-Agent", "BelGUScheduleApp/" + version);
         connection.setRequestProperty("Accept", "application/vnd.android.package-archive,application/octet-stream,*/*");
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(25000);
 
-        int code = connection.getResponseCode();
+        int code;
+        try {
+            code = connection.getResponseCode();
+        } catch (IOException failure) {
+            connection.disconnect();
+            throw failure;
+        }
         if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
             String location = connection.getHeaderField("Location");
             connection.disconnect();
@@ -8397,13 +7752,17 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
                 throw new Exception("GitHub не отдал ссылку перенаправления");
             }
             URL next = new URL(url, location);
-            return openDownloadConnection(next, redirectCount + 1);
+            return openDownloadConnection(job, next, redirectCount + 1, version);
         }
 
         return connection;
     }
 
     private void showUpdateDownloadProgressDialog(String tagName) {
+        if (isFinishing() || isDestroyed()) return;
+        if (updateProgressDialog != null && updateProgressDialog.isShowing()) return;
+        updates.progressVisible = true;
+        updates.tag = tagName;
         downloadedUpdateUri = null;
 
         LinearLayout box = new LinearLayout(this);
@@ -8474,19 +7833,30 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             }
         });
 
-        updateProgressDialog = appAlert()
+        ScrollView progress = new ScrollView(this);
+        progress.addView(box);
+        AlertDialog.Builder builder = appAlert()
                 .setTitle("Обновление приложения")
-                .setView(box)
-                .setNegativeButton("Скрыть", null)
-                .create();
+                .setView(progress)
+                .setNegativeButton("Скрыть", null);
+        if (updates.download != null) {
+            builder.setNeutralButton("Отменить", (dialog, which) -> {
+                if (dialog != updateProgressDialog || updates.download == null) return;
+                updates.download.cancel();
+                updates.download = null;
+                main.removeCallbacks(updateObserver);
+            });
+        }
+        updateProgressDialog = builder.create();
         updateProgressDialog.setOnDismissListener(d -> {
-            if (downloadedUpdateUri == null && !updateDirectDownloading) {
-                updateProgressContent = null;
-                updateProgressIcon = null;
-                updateProgressTitle = null;
-                updateProgressDetails = null;
-                updateProgressBar = null;
-            }
+            if (d != updateProgressDialog) return;
+            updates.progressVisible = false;
+            updateProgressDialog = null;
+            updateProgressContent = null;
+            updateProgressIcon = null;
+            updateProgressTitle = null;
+            updateProgressDetails = null;
+            updateProgressBar = null;
         });
         updateProgressDialog.show();
     }
@@ -8515,99 +7885,14 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         }
     }
 
-    private void startUpdateProgressPolling(long id, String tagName) {
-        stopUpdateProgressPolling();
-
-        updateProgressRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (id <= 0) return;
-
-                try {
-                    DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-                    if (manager == null) return;
-
-                    DownloadManager.Query query = new DownloadManager.Query().setFilterById(id);
-                    Cursor cursor = manager.query(query);
-                    if (cursor == null) return;
-
-                    try {
-                        if (!cursor.moveToFirst()) {
-                            stopUpdateProgressPolling();
-                            return;
-                        }
-
-                        int status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
-                        long downloaded = readLongColumn(cursor, DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR);
-                        long total = readLongColumn(cursor, DownloadManager.COLUMN_TOTAL_SIZE_BYTES);
-
-                        updateDownloadProgressUi(status, downloaded, total, tagName);
-
-                        if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                            handleDownloadedUpdate(id);
-                            return;
-                        }
-
-                        if (status == DownloadManager.STATUS_FAILED) {
-                            stopUpdateProgressPolling();
-                            showDownloadOpenError("Загрузка APK не удалась. Проверь интернет и попробуй ещё раз.");
-                            return;
-                        }
-                    } finally {
-                        cursor.close();
-                    }
-                } catch (Exception ignored) {
-                }
-
-                main.postDelayed(this, 600);
-            }
-        };
-
-        main.post(updateProgressRunnable);
-    }
-
-    private void stopUpdateProgressPolling() {
-        if (updateProgressRunnable != null) {
-            main.removeCallbacks(updateProgressRunnable);
-            updateProgressRunnable = null;
-        }
-    }
-
-    private void updateDownloadProgressUi(int status, long downloaded, long total, String tagName) {
-        if (updateProgressDialog == null || !updateProgressDialog.isShowing()
-                || updateProgressBar == null || updateProgressDetails == null || updateProgressTitle == null || updateProgressIcon == null) {
-            return;
-        }
-
-        updateProgressTitle.setText("Скачивается " + tagName);
-
-        if (status == DownloadManager.STATUS_PENDING) {
-            updateProgressIcon.setText("⏳");
-            updateProgressDetails.setText("Ожидаю начала загрузки...");
-        } else if (status == DownloadManager.STATUS_PAUSED) {
-            updateProgressIcon.setText("⏸");
-            updateProgressDetails.setText("Загрузка приостановлена • " + formatBytes(downloaded) + downloadedOfTotal(total));
-        } else {
-            updateProgressIcon.setText("⬇");
-            updateProgressDetails.setText(formatBytes(downloaded) + downloadedOfTotal(total));
-        }
-
-        if (total > 0) {
-            updateProgressBar.setIndeterminate(false);
-            int progress = (int) Math.max(0, Math.min(1000, downloaded * 1000L / total));
-            updateProgressBar.setProgress(progress);
-        } else {
-            updateProgressBar.setIndeterminate(true);
-        }
-    }
-
     private String downloadedOfTotal(long total) {
         return total > 0 ? " / " + formatBytes(total) : " / размер неизвестен";
     }
 
     private void showUpdateDownloadReady(Uri apkUri, String tagName) {
-        stopUpdateProgressPolling();
-        updateDirectDownloading = false;
+        if (isFinishing() || isDestroyed()) return;
+        updates.ready = apkUri;
+        updates.tag = tagName;
         downloadedUpdateUri = apkUri;
 
         if (updateProgressDialog == null || !updateProgressDialog.isShowing()) {
@@ -8615,6 +7900,8 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             downloadedUpdateUri = apkUri;
         }
 
+        Button cancel = updateProgressDialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        if (cancel != null) cancel.setVisibility(View.GONE);
         if (updateProgressIcon != null) {
             updateProgressIcon.setText("📄");
         }
@@ -8639,16 +7926,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         Toast.makeText(this, "APK скачан. Нажми на значок файла для установки.", Toast.LENGTH_LONG).show();
     }
 
-    private long readLongColumn(Cursor cursor, String columnName) {
-        try {
-            int index = cursor.getColumnIndex(columnName);
-            if (index < 0) return -1L;
-            return cursor.getLong(index);
-        } catch (Exception e) {
-            return -1L;
-        }
-    }
-
     private String formatBytes(long bytes) {
         if (bytes < 0) return "0 Б";
         if (bytes < 1024) return bytes + " Б";
@@ -8658,26 +7935,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         if (mb < 1024) return String.format(ru, "%.1f МБ", mb);
         double gb = mb / 1024.0;
         return String.format(ru, "%.2f ГБ", gb);
-    }
-
-    private Uri getDownloadedApkUri(DownloadManager manager, Cursor cursor, long id) {
-        Uri apkUri = manager.getUriForDownloadedFile(id);
-
-        if (apkUri == null && cursor != null) {
-            int localUriIndex = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI);
-            if (localUriIndex >= 0) {
-                String localUri = cursor.getString(localUriIndex);
-                if (localUri != null && !localUri.trim().isEmpty()) {
-                    apkUri = Uri.parse(localUri);
-                }
-            }
-        }
-
-        return apkUri;
-    }
-
-    private void saveUpdateDownload(long id, String tagName, String apkUrl) {
-        saveUpdateDownload(id, tagName, apkUrl, "");
     }
 
     private void saveUpdateDownload(long id, String tagName, String apkUrl, String filePath) {
@@ -8690,18 +7947,25 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
                 .apply();
     }
 
-    private void clearSavedUpdateDownload() {
-        getSharedPreferences(PREFS, MODE_PRIVATE)
-                .edit()
+    private static boolean isSavedUpdate(SharedPreferences prefs, String tag, String url) {
+        return UpdateRelease.sameApk(tag, url, prefs.getString(KEY_UPDATE_DOWNLOAD_TAG, ""),
+                prefs.getString(KEY_UPDATE_DOWNLOAD_URL, ""));
+    }
+
+    private void clearFailedUpdateIfSaved(String tag, String url) {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        // A failed attempt at a different release must leave the previous installer available.
+        if (!isSavedUpdate(prefs, tag, url)) return;
+        prefs.edit()
                 .remove(KEY_UPDATE_DOWNLOAD_ID)
                 .remove(KEY_UPDATE_DOWNLOAD_TAG)
                 .remove(KEY_UPDATE_DOWNLOAD_URL)
                 .remove(KEY_UPDATE_FILE_PATH)
                 .apply();
         updateDownloadId = -1L;
-        updateDirectDownloading = false;
-        currentDownloadTag = "";
-        currentDownloadUrl = "";
+        updates.ready = null;
+        updates.tag = "";
+        updates.url = "";
     }
 
     private void openApkInstaller(Uri apkUri) {
@@ -8713,7 +7977,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 
-            grantApkUriToInstallers(intent, apkUri);
             startActivity(intent);
             return;
         } catch (Exception first) {
@@ -8725,7 +7988,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
                 fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 
-                grantApkUriToInstallers(fallback, apkUri);
                 startActivity(fallback);
                 return;
             } catch (Exception second) {
@@ -8734,20 +7996,9 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         }
     }
 
-    private void grantApkUriToInstallers(Intent intent, Uri apkUri) {
-        try {
-            List<ResolveInfo> matches = getPackageManager().queryIntentActivities(intent, 0);
-            for (ResolveInfo info : matches) {
-                if (info.activityInfo != null && info.activityInfo.packageName != null) {
-                    grantUriPermission(info.activityInfo.packageName, apkUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                }
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
     private void showDownloadOpenError(String message) {
-        appAlert()
+        if (isFinishing() || isDestroyed()) return;
+        updateMessageDialog = appAlert()
                 .setTitle("Установка APK")
                 .setMessage(message)
                 .setPositiveButton("ОК", null)
@@ -8755,16 +8006,34 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
     }
 
     private void openUnknownSourcesSettings() {
+        if (Build.VERSION.SDK_INT < 26) return;
         try {
             Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + getPackageName()));
             startActivity(intent);
         } catch (Exception e) {
-            Intent intent = new Intent(Settings.ACTION_SECURITY_SETTINGS);
-            startActivity(intent);
+            try {
+                startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
+            } catch (Exception unavailable) {
+                showDownloadOpenError("Открой в настройках Android раздел «Установка неизвестных приложений» и выбери «Расписание БелГУ».");
+            }
         }
     }
     private void showAuditoriumMenuPanel() {
+        showAuditoriumMenuPanel("", "", "");
+    }
+
+    private void leaveAuditorium() {
+        if (roomFromDirectory) {
+            showAuditoriumMenuPanel(chosenBuilding, chosenRoom, chosenRoomUrl);
+        } else {
+            hideAuditoriumPanel();
+        }
+    }
+
+    private void showAuditoriumMenuPanel(String initialBuilding, String initialRoom, String initialUrl) {
+        closeAuditoriumSchedulePage();
+        roomFromDirectory = false;
         if (auditoriumPanel == null) {
             buildAuditoriumPanel();
         }
@@ -8781,6 +8050,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
         TextView back = new TextView(this);
         back.setText("‹");
+        back.setContentDescription("Назад");
         back.setTextColor(textMain);
         back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
         back.setGravity(Gravity.CENTER);
@@ -8806,9 +8076,9 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         LinearLayout controls = settingsCard();
         controls.setOrientation(LinearLayout.VERTICAL);
 
-        String[] selectedBuilding = new String[]{""};
-        String[] selectedRoom = new String[]{""};
-        String[] selectedUrl = new String[]{""};
+        chosenBuilding = initialBuilding;
+        chosenRoom = initialRoom;
+        chosenRoomUrl = initialUrl;
 
         TextView buildingButton = gradesSmallButton("Корпус\nне выбран");
         buildingButton.setTextSize(15);
@@ -8841,175 +8111,81 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
         choices.addView(controls);
 
-        buildingButton.setOnClickListener(v -> showAuditoriumBuildingPicker(
-                selectedBuilding, selectedRoom, selectedUrl, buildingButton, roomButton, openButton, status));
-
-        roomButton.setOnClickListener(v -> showAuditoriumRoomPicker(
-                selectedBuilding, selectedRoom, selectedUrl, buildingButton, roomButton, openButton, status));
-
-        openButton.setOnClickListener(v -> {
-            if (selectedRoom[0].isEmpty() || selectedBuilding[0].isEmpty()) {
-                Toast.makeText(this, "Сначала выбери корпус и аудиторию", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            showAuditoriumSchedulePanel(selectedRoom[0], selectedBuilding[0], selectedUrl[0], false);
-        });
-
-        refreshAuditoriumSelectionButtons(selectedBuilding, selectedRoom, selectedUrl, buildingButton, roomButton, openButton, status);
-
+        Runnable refresh = () -> {
+            buildingButton.setText(chosenBuilding.isEmpty() ? "Выбрать корпус" : buildingLabel(chosenBuilding));
+            roomButton.setText(chosenRoom.isEmpty() ? "Выбрать аудиторию" : "Аудитория " + chosenRoom);
+            roomButton.setEnabled(!chosenBuilding.isEmpty());
+            roomButton.setAlpha(roomButton.isEnabled() ? 1f : .55f);
+            openButton.setEnabled(!chosenBuilding.isEmpty() && !chosenRoom.isEmpty());
+            openButton.setAlpha(openButton.isEnabled() ? 1f : .55f);
+            status.setVisibility(chosenBuilding.isEmpty() ? View.VISIBLE : View.GONE);
+            status.setText("Сначала выбери корпус, затем аудиторию.");
+        };
+        buildingButton.setOnClickListener(v -> showAuditoriumBuildingPicker(refresh));
+        roomButton.setOnClickListener(v -> showAuditoriumRoomPicker(refresh));
+        openButton.setOnClickListener(v -> showAuditoriumSchedulePanel(
+                chosenRoom, chosenBuilding, chosenRoomUrl, null, true));
+        refresh.run();
         auditoriumPanelOpen = true;
         showPanelWithMotion(auditoriumPanel);
+        if (restoring(DirectoryPicker.Kind.BUILDING)) showAuditoriumBuildingPicker(refresh);
+        else if (restoring(DirectoryPicker.Kind.ROOM)) showAuditoriumRoomPicker(refresh);
     }
 
+    private String buildingLabel(String building) {
+        String name = formatBuildingValue(building);
+        return name.startsWith("№") ? "Корпус " + name : name;
+    }
 
-
-    private void showAuditoriumBuildingPicker(String[] selectedBuilding, String[] selectedRoom, String[] selectedUrl,
-                                              TextView buildingButton, TextView roomButton, TextView openButton, TextView status) {
+    private void showAuditoriumBuildingPicker(Runnable refresh) {
         String[] buildings = AuditoriumLinks.buildings();
-
         if (buildings.length == 0) {
             Toast.makeText(this, "Корпуса не найдены", Toast.LENGTH_SHORT).show();
             return;
         }
-
         String[] labels = new String[buildings.length];
+        int checked = -1;
         for (int i = 0; i < buildings.length; i++) {
-            labels[i] = "Корпус " + formatBuildingValue(buildings[i]);
+            labels[i] = buildingLabel(buildings[i]);
+            if (buildings[i].equals(chosenBuilding)) checked = i;
         }
-
-        appAlert()
-                .setTitle("Выбери корпус")
-                .setItems(labels, (dialog, which) -> {
-                    selectedBuilding[0] = buildings[which];
-                    selectedRoom[0] = "";
-                    selectedUrl[0] = "";
-                    refreshAuditoriumSelectionButtons(selectedBuilding, selectedRoom, selectedUrl, buildingButton, roomButton, openButton, status);
-                })
-                .show();
+        chooseDirectory(DirectoryPicker.Kind.BUILDING, labels, checked, which -> {
+            if (buildings[which].equals(chosenBuilding)) return;
+            chosenBuilding = buildings[which];
+            chosenRoom = "";
+            chosenRoomUrl = "";
+            refresh.run();
+        });
     }
 
-    private void showAuditoriumRoomPicker(String[] selectedBuilding, String[] selectedRoom, String[] selectedUrl,
-                                          TextView buildingButton, TextView roomButton, TextView openButton, TextView status) {
-        if (selectedBuilding[0] == null || selectedBuilding[0].trim().isEmpty()) {
-            Toast.makeText(this, "Сначала выбери корпус", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        String[][] rooms = AuditoriumLinks.roomsForBuilding(selectedBuilding[0]);
-
+    private void showAuditoriumRoomPicker(Runnable refresh) {
+        if (chosenBuilding.isEmpty()) return;
+        String[][] rooms = AuditoriumLinks.roomsForBuilding(chosenBuilding);
         if (rooms.length == 0) {
             Toast.makeText(this, "Аудитории для этого корпуса не найдены", Toast.LENGTH_SHORT).show();
             return;
         }
-
         String[] labels = new String[rooms.length];
+        int checked = -1;
         for (int i = 0; i < rooms.length; i++) {
-            labels[i] = "Ауд. " + rooms[i][0] + (rooms[i].length > 3 && rooms[i][3] != null && !rooms[i][3].trim().isEmpty() ? "\n" + rooms[i][3] : "");
+            String detail = rooms[i][3];
+            labels[i] = "Ауд. " + rooms[i][0] + (detail.isEmpty() || detail.equals(rooms[i][1])
+                    ? "" : "\n" + detail);
+            if (rooms[i][2].equals(chosenRoomUrl) && rooms[i][0].equals(chosenRoom)) checked = i;
         }
-
-        appAlert()
-                .setTitle("Выбери аудиторию (" + rooms.length + ")")
-                .setItems(labels, (dialog, which) -> {
-                    selectedRoom[0] = rooms[which][0];
-                    selectedBuilding[0] = rooms[which][1];
-                    selectedUrl[0] = rooms[which][2];
-                    refreshAuditoriumSelectionButtons(selectedBuilding, selectedRoom, selectedUrl, buildingButton, roomButton, openButton, status);
-                })
-                .show();
+        chooseDirectory(DirectoryPicker.Kind.ROOM, labels, checked, which -> {
+            chosenRoom = rooms[which][0];
+            chosenBuilding = rooms[which][1];
+            chosenRoomUrl = rooms[which][2];
+            refresh.run();
+        });
     }
 
-    private void refreshAuditoriumSelectionButtons(String[] selectedBuilding, String[] selectedRoom, String[] selectedUrl,
-                                                   TextView buildingButton, TextView roomButton, TextView openButton, TextView status) {
-        String building = selectedBuilding[0] == null ? "" : selectedBuilding[0].trim();
-        String room = selectedRoom[0] == null ? "" : selectedRoom[0].trim();
-
-        buildingButton.setText(building.isEmpty() ? "Выбрать корпус" : "Корпус " + formatBuildingValue(building));
-        roomButton.setText(room.isEmpty() ? "Выбрать аудиторию" : "Аудитория " + room);
-        roomButton.setEnabled(!building.isEmpty());
-        roomButton.setAlpha(roomButton.isEnabled() ? 1f : .55f);
-        openButton.setEnabled(!building.isEmpty() && !room.isEmpty());
-        openButton.setAlpha(openButton.isEnabled() ? 1f : .55f);
-        if (status != null) {
-            status.setVisibility(building.isEmpty() ? View.VISIBLE : View.GONE);
-            status.setText("Сначала выбери корпус, затем аудиторию.");
-        }
-    }
-
-    private void refreshAuditoriumMenuResults(LinearLayout list, String query) {
-        if (list == null) return;
-
-        list.removeAllViews();
-
-        String[][] rows = AuditoriumLinks.search(query, 80);
-
-        if (rows.length == 0) {
-            addAuditoriumMessage(list, "Ничего не найдено",
-                    "Попробуй написать номер аудитории без лишних символов, например: 6-13 или 14.");
-            return;
-        }
-
-        TextView count = new TextView(this);
-        count.setText((query == null || query.trim().isEmpty() ? "Первые аудитории" : "Найдено")
-                + ": " + rows.length + (rows.length >= 80 ? " (показаны первые 80)" : ""));
-        count.setTextColor(textMuted);
-        count.setTextSize(13);
-        count.setPadding(0, 0, 0, dp(8));
-        list.addView(count);
-
-        for (String[] row : rows) {
-            addAuditoriumMenuCard(list, row[0], row[1], row[2]);
-        }
-    }
-
-    private void addAuditoriumMenuCard(LinearLayout list, String room, String building, String url) {
-        LinearLayout card = settingsCard();
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(13), dp(11), dp(13), dp(11));
-
-        TextView roomView = new TextView(this);
-        roomView.setText("Ауд. " + room);
-        roomView.setTextColor(textMain);
-        roomView.setTextSize(18);
-        roomView.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(roomView);
-
-        TextView buildingView = new TextView(this);
-        buildingView.setText((building == null || building.trim().isEmpty())
-                ? "Корпус не указан"
-                : "Корпус: " + formatBuildingValue(building));
-        buildingView.setTextColor(textMuted);
-        buildingView.setTextSize(13);
-        LinearLayout.LayoutParams buildingParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        buildingParams.setMargins(0, dp(5), 0, 0);
-        card.addView(buildingView, buildingParams);
-
-        TextView open = gradesSmallButton("Открыть расписание");
-        open.setOnClickListener(v -> showAuditoriumSchedulePanel(room, building, url, false));
-        LinearLayout.LayoutParams openParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        openParams.setMargins(0, dp(10), 0, 0);
-        card.addView(open, openParams);
-
-        card.setOnClickListener(v -> showAuditoriumSchedulePanel(room, building, url, false));
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, 0, 0, dp(10));
-        list.addView(card, params);
-    }
-
-    private String normalizeSimple(String value) {
-        if (value == null) return "";
-        return value.toLowerCase(ru)
-                .replace("ё", "е")
-                .replaceAll("(?i)учебный", "")
-                .replaceAll("(?i)корпус", "")
-                .replace("№", "")
-                .replaceAll("[^0-9a-zа-я]+", "")
-                .trim();
-    }
-    private void showAuditoriumSchedulePanel(String room, String building, String url, boolean todayMode) {
+    private void showAuditoriumSchedulePanel(String room, String building, String url, String week, boolean fromDirectory) {
+        chosenBuilding = building;
+        chosenRoom = room;
+        chosenRoomUrl = url;
+        roomFromDirectory = fromDirectory;
         if (auditoriumPanel == null) {
             buildAuditoriumPanel();
         }
@@ -9034,83 +8210,67 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         back.setGravity(Gravity.CENTER);
         back.setTypeface(Typeface.DEFAULT_BOLD);
         back.setBackground(pillBackground(greenSoft, border));
-        back.setOnClickListener(v -> hideAuditoriumPanel());
         top.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         TextView title = new TextView(this);
         String buildingText = building == null || building.trim().isEmpty()
-                ? ""
-                : " • корпус " + formatBuildingValue(building);
-        title.setText("Аудитория " + room + buildingText + "\n" + (todayMode ? "сегодня" : "неделя"));
+                ? "" : " • " + buildingLabel(building).replaceFirst("^Корпус ", "корпус\u00a0");
+        back.setContentDescription(fromDirectory ? "К выбору аудитории" : "Назад к расписанию");
+        back.setOnClickListener(v -> leaveAuditorium());
+        title.setText((layout.shortFilters ? "Ауд. " : "Аудитория ") + room + buildingText);
         title.setTextColor(textMain);
-        title.setTextSize(24);
+        title.setTextSize(layout.shortFilters || layout.scrollHeader ? 18 : 21);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setSingleLine(false);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setOnClickListener(v -> appAlert().setTitle("Аудитория " + room)
+                .setMessage(building).setPositiveButton("Закрыть", null).show());
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         titleParams.setMargins(dp(12), 0, 0, 0);
         top.addView(title, titleParams);
 
         TextView refresh = gradesSmallButton("↻");
-        refresh.setTextSize(18);
+        refresh.setContentDescription("Обновить расписание аудитории");
+        refresh.setPadding(0, 0, 0, 0);
+        refresh.setMinHeight(0);
+        refresh.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 22);
+        refresh.setSingleLine(true);
         LinearLayout.LayoutParams refreshParams = new LinearLayout.LayoutParams(dp(44), dp(44));
         refreshParams.setMargins(dp(8), 0, 0, 0);
         top.addView(refresh, refreshParams);
 
-        LinearLayout weekRow = new LinearLayout(this);
-        weekRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams weekParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        weekParams.setMargins(0, dp(12), 0, 0);
+        LinearLayout weekRow = directoryWeekRow(
+                () -> changeAuditoriumWeek(EntitySchedulePage.Action.PREVIOUS),
+                () -> changeAuditoriumWeek(EntitySchedulePage.Action.CURRENT),
+                () -> changeAuditoriumWeek(EntitySchedulePage.Action.NEXT));
+        LinearLayout.LayoutParams weekParams = new LinearLayout.LayoutParams(-1, -2);
+        weekParams.topMargin = dp(8);
         auditoriumPanel.addView(weekRow, weekParams);
-
-        TextView prevWeek = gradesSmallButton("← Пред.");
-        prevWeek.setOnClickListener(v -> changeAuditoriumWeek(EntitySchedulePage.Action.PREVIOUS));
-        weekRow.addView(prevWeek, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
-        TextView currentWeek = gradesSmallButton("Текущая");
-        currentWeek.setOnClickListener(v -> changeAuditoriumWeek(EntitySchedulePage.Action.CURRENT));
-        LinearLayout.LayoutParams currentParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        currentParams.setMargins(dp(8), 0, 0, 0);
-        weekRow.addView(currentWeek, currentParams);
-
-        TextView nextWeek = gradesSmallButton("След. →");
-        nextWeek.setOnClickListener(v -> changeAuditoriumWeek(EntitySchedulePage.Action.NEXT));
-        LinearLayout.LayoutParams nextParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        nextParams.setMargins(dp(8), 0, 0, 0);
-        weekRow.addView(nextWeek, nextParams);
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setClipToPadding(false);
-        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
-        scrollParams.setMargins(0, dp(12), 0, 0);
-        auditoriumPanel.addView(scroll, scrollParams);
 
         auditoriumPanelContent = new LinearLayout(this);
         auditoriumPanelContent.setOrientation(LinearLayout.VERTICAL);
-        auditoriumPanelContent.setPadding(0, 0, 0, dp(24));
-        scroll.addView(auditoriumPanelContent);
+        LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(-1, 0, 1);
+        bodyParams.topMargin = dp(12);
+        auditoriumPanel.addView(auditoriumPanelContent, bodyParams);
 
         auditoriumPanelOpen = true;
         showPanelWithMotion(auditoriumPanel);
 
         if (auditoriumId == null || !auditoriumId.matches("[0-9]+")) {
+            refresh.setVisibility(View.GONE);
             addAuditoriumMessage(auditoriumPanelContent, "Аудитория не найдена",
                     "У выбранной аудитории нет прямой ссылки в справочнике БелГУ.");
             return;
         }
 
-        refresh.setContentDescription("Обновить расписание аудитории");
         refresh.setOnClickListener(v -> changeAuditoriumWeek(EntitySchedulePage.Action.REFRESH));
         LinearLayout content = auditoriumPanelContent;
-        auditoriumSchedulePage = new EntitySchedulePage(this, main,
-                AUDITORIUMS_SCHEDULE_URL + "auditories/index.php?auditory=" + auditoriumId,
-                "auditory", auditoriumId,
+        auditoriumSchedulePage = new EntitySchedulePage(groupLoader, ScheduleDataHelper.Directory.ROOM,
+                auditoriumId, week,
                 new EntitySchedulePage.Listener() {
                     @Override
-                    public void onSchedule(String week, String text) {
-                        ScheduleResult result = text.isEmpty() ? null : parseSchedule(todayString(), text);
-                        renderAuditoriumSchedule(content, todayMode, result, week);
+                    public void onSchedule(String week, DirectoryLessons lessons) {
+                        renderAuditoriumSchedule(content, lessons, week);
                     }
 
                     @Override
@@ -9131,141 +8291,100 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
     }
 
     private void changeAuditoriumWeek(EntitySchedulePage.Action action) {
-        if (auditoriumSchedulePage == null || auditoriumSchedulePage.isLoading()) return;
+        if (auditoriumSchedulePage == null) return;
+        restoreRoomPosition = restoreRoomOffset = 0;
         auditoriumPanelContent.removeAllViews();
         addAuditoriumMessage(auditoriumPanelContent, "Загружаю расписание", "Сайт БелГУ");
         auditoriumSchedulePage.change(action);
     }
 
-    private void renderAuditoriumSchedule(LinearLayout content, boolean todayMode, ScheduleResult result, String week) {
-        if (content == null) return;
-
+    private void renderAuditoriumSchedule(LinearLayout content, DirectoryLessons lessons, String week) {
         content.removeAllViews();
-
-        int total = 0;
-        List<DaySchedule> daysToShow = new ArrayList<>();
-
-        if (result != null && result.days != null) {
-            if (todayMode) {
-                DaySchedule today = findTodaySchedule(result.days);
-                if (today != null) {
-                    daysToShow.add(today);
-                }
-            } else {
-                daysToShow.addAll(result.days);
-            }
-        }
-
-        for (DaySchedule day : daysToShow) {
-            if (day.pairs == null) continue;
-            for (String pair : day.pairs) {
-                if (!pair.toLowerCase(ru).contains("пары не найдены")) {
-                    total++;
-                }
-            }
-        }
-
-        TextView note = new TextView(this);
-        note.setText(week + "\n" + (todayMode ? "Сегодня • " : "") + pairCountText(total));
-        note.setTextColor(textMuted);
-        note.setTextSize(13);
-        note.setPadding(0, 0, 0, dp(12));
-        content.addView(note);
-
-        if (total == 0) {
-            addAuditoriumMessage(content, "Пары не найдены",
-                    todayMode
-                            ? "На сегодня пары в этой аудитории не найдены. Проверь режим недели."
-                            : "На этой неделе пары в этой аудитории не найдены.");
+        if (lessons.total == 0) {
+            addAuditoriumMessage(content, "Пар нет", week + "\nВ эту неделю аудитория свободна по расписанию БелГУ.");
             return;
         }
 
-        for (DaySchedule day : daysToShow) {
-            List<String> realPairs = new ArrayList<>();
-            if (day.pairs != null) {
-                for (String pair : day.pairs) {
-                    if (!pair.toLowerCase(ru).contains("пары не найдены")) realPairs.add(pair);
-                }
+        ListView list = new ListView(this);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(border));
+        list.setDividerHeight(dp(1));
+        list.setClipToPadding(false);
+        list.setPadding(0, 0, 0, dp(16));
+        TextView note = scheduleText(week + "\n" + pairCountText(lessons.total), 13, textMuted, false);
+        note.setPadding(0, 0, 0, dp(12));
+        list.addHeaderView(note, null, false);
+        list.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return lessons.rows.size(); }
+            @Override public DirectoryLessons.Row getItem(int position) { return lessons.rows.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public int getViewTypeCount() { return 2; }
+            @Override public int getItemViewType(int position) { return getItem(position).heading() ? 0 : 1; }
+            @Override public boolean areAllItemsEnabled() { return false; }
+            @Override public boolean isEnabled(int position) { return false; }
+
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                DirectoryLessons.Row row = getItem(position);
+                if (row.heading()) return scheduleDay(row.day, row.day.pairs.size());
+                RoomLessonView lesson = recycled instanceof RoomLessonView
+                        ? (RoomLessonView) recycled : new RoomLessonView();
+                lesson.bind(row.pair, row.day.displayDate);
+                return lesson;
             }
-            if (!realPairs.isEmpty()) {
-                addAuditoriumScheduleDayBlock(content, new DaySchedule(day.displayDate, day.dayName, day.fullText, realPairs, day.isToday));
-            }
-        }
+        });
+        content.addView(list, new LinearLayout.LayoutParams(-1, -1));
+        list.setSelectionFromTop(Math.min(restoreRoomPosition, list.getCount() - 1), restoreRoomOffset);
+        restoreRoomPosition = restoreRoomOffset = 0;
     }
 
-    private void addAuditoriumScheduleDayBlock(LinearLayout content, DaySchedule day) {
-        LinearLayout dayCard = scheduleDay(day, day.pairs == null ? 0 : day.pairs.size());
-        if (day.pairs != null) {
-            for (String pair : day.pairs) {
-                addDivider(dayCard, 8);
-                addAuditoriumSchedulePairCard(dayCard, pair, day.displayDate);
-            }
-        }
-        content.addView(dayCard, dayMargins());
-    }
+    private final class RoomLessonView extends LinearLayout {
+        private final TextView type = scheduleText("", 12, Color.WHITE, true);
+        private final TextView time = scheduleText("", 14, textMain, true);
+        private final TextView subject = scheduleText("", 15, textMain, true);
+        private final LinearLayout groups = new LinearLayout(MainActivity.this);
+        private final TextView teacher = scheduleText("", 13, buildingChipText, true);
 
-    private void addAuditoriumSchedulePairCard(LinearLayout parent, String pair, String date) {
-        ParsedPair parsed = parsePairCard(pair);
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(8), dp(8), dp(8), dp(8));
-
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        card.addView(top);
-
-        TextView typeChip = new TextView(this);
-        typeChip.setText(teacherLessonShortType(parsed));
-        typeChip.setTextColor(Color.WHITE);
-        typeChip.setTextSize(12);
-        typeChip.setTypeface(Typeface.DEFAULT_BOLD);
-        typeChip.setGravity(Gravity.CENTER);
-        typeChip.setPadding(dp(8), dp(4), dp(8), dp(4));
-        typeChip.setBackground(pillBackground(green, green));
-        top.addView(typeChip);
-
-        TextView timeView = new TextView(this);
-        timeView.setText(parsed.time == null || parsed.time.isEmpty() ? parsed.pairName : parsed.time);
-        timeView.setTextColor(textMain);
-        timeView.setTextSize(14);
-        timeView.setTypeface(Typeface.DEFAULT_BOLD);
-        timeView.setGravity(Gravity.RIGHT);
-        LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        timeParams.setMargins(dp(10), 0, 0, 0);
-        top.addView(timeView, timeParams);
-
-        TextView subjectView = new TextView(this);
-        subjectView.setText(teacherSubject(parsed));
-        bindDirectorySubject(subjectView, parsed, date);
-        subjectView.setTextColor(textMain);
-        subjectView.setTextSize(15);
-        subjectView.setTypeface(Typeface.DEFAULT_BOLD);
-        subjectView.setLineSpacing(dp(1), 1.0f);
-        LinearLayout.LayoutParams subjectParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        subjectParams.setMargins(0, dp(8), 0, 0);
-        card.addView(subjectView, subjectParams);
-
-        String teacher = auditoriumTeacher(parsed);
-        addLessonGroupLinks(card, parsed);
-
-        if (!teacher.isEmpty()) {
-            TextView teacherView = new TextView(this);
-            teacherView.setText("Преподаватель: " + teacher);
-            teacherView.setTextColor(buildingChipText);
-            teacherView.setTextSize(13);
-            teacherView.setTypeface(Typeface.DEFAULT_BOLD);
-            teacherView.setPadding(dp(10), dp(6), dp(10), dp(6));
-            teacherView.setBackground(pillBackground(buildingChipBg, buildingChipStroke));
-            card.addView(teacherView);
+        RoomLessonView() {
+            super(MainActivity.this);
+            setOrientation(VERTICAL);
+            setPadding(dp(10), dp(12), dp(10), dp(12));
+            setBackgroundColor(cardSurface);
+            LinearLayout top = new LinearLayout(MainActivity.this);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            addView(top);
+            type.setGravity(Gravity.CENTER);
+            type.setPadding(dp(8), dp(4), dp(8), dp(4));
+            type.setBackground(pillBackground(green, green));
+            top.addView(type);
+            time.setGravity(Gravity.END);
+            time.setPadding(dp(8), 0, 0, 0);
+            top.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
+            subject.setPadding(0, dp(6), 0, dp(4));
+            addView(subject);
+            groups.setOrientation(VERTICAL);
+            addView(groups);
+            teacher.setPadding(dp(10), dp(6), dp(10), dp(6));
+            teacher.setBackground(pillBackground(buildingChipBg, buildingChipStroke));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+            params.topMargin = dp(6);
+            addView(teacher, params);
         }
 
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, dp(8), 0, 0);
-        parent.addView(card, params);
+        void bind(String pair, String date) {
+            ParsedPair parsed = parsePairCard(pair);
+            type.setText(teacherLessonShortType(parsed));
+            time.setText(parsed.time.isEmpty() ? parsed.pairName : parsed.time);
+            subject.setOnClickListener(null);
+            subject.setClickable(false);
+            subject.setFocusable(false);
+            subject.setContentDescription(null);
+            subject.setText(teacherSubject(parsed));
+            bindDirectorySubject(subject, parsed, date);
+            groups.removeAllViews();
+            addLessonGroupLinks(groups, parsed);
+            String name = auditoriumTeacher(parsed);
+            teacher.setVisibility(name.isEmpty() ? GONE : VISIBLE);
+            teacher.setText(name.isEmpty() ? "" : "Преподаватель: " + name);
+        }
     }
 
     private String auditoriumTeacher(ParsedPair parsed) {
@@ -9301,7 +8420,9 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         msgParams.setMargins(0, dp(8), 0, 0);
         card.addView(messageView, msgParams);
 
-        content.addView(card);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(card);
+        content.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
     }
     private String[] roomBuildingFromPlace(String place) {
         String room = place == null ? "" : place.trim();
@@ -9379,47 +8500,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         }
     }
 
-    private int compareVersions(String latest, String current) {
-        int[] a = parseVersionNumbers(latest);
-        int[] b = parseVersionNumbers(current);
-        int length = Math.max(a.length, b.length);
-        for (int i = 0; i < length; i++) {
-            int av = i < a.length ? a[i] : 0;
-            int bv = i < b.length ? b[i] : 0;
-            if (av != bv) return Integer.compare(av, bv);
-        }
-        boolean latestPrerelease = latest != null && latest.split("\\+", 2)[0].contains("-");
-        boolean currentPrerelease = current != null && current.split("\\+", 2)[0].contains("-");
-        return Boolean.compare(currentPrerelease, latestPrerelease);
-    }
-
-    private int[] parseVersionNumbers(String version) {
-        String clean = version == null ? "" : version.trim().replaceFirst("^[vV]", "").replaceFirst("[-+].*$", "");
-        String[] parts = clean.split("\\.");
-        ArrayList<Integer> values = new ArrayList<>();
-        for (String part : parts) {
-            if (part.matches("[0-9]+")) {
-                try {
-                    values.add(Integer.parseInt(part));
-                } catch (Exception ignored) {
-                }
-            }
-        }
-        if (values.isEmpty()) values.add(0);
-
-        int[] result = new int[values.size()];
-        for (int i = 0; i < values.size(); i++) result[i] = values.get(i);
-        return result;
-    }
-
-    private String trimReleaseBody(String body) {
-        if (body == null || body.trim().isEmpty()) return "Описание релиза пустое.";
-        String clean = body.trim();
-        if (clean.length() > 500) clean = clean.substring(0, 500) + "...";
-        return clean;
-    }
-
-    private String cleanFileName(String name) {
+    private static String cleanFileName(String name) {
         if (name == null || name.trim().isEmpty()) return "update";
         return name.replaceAll("[^a-zA-Z0-9._-]", "_");
     }
@@ -9503,22 +8584,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
     private String timeString() {
         return new SimpleDateFormat("HH:mm", ru).format(Calendar.getInstance().getTime());
-    }
-
-    private static class DaySchedule {
-        final String displayDate;
-        final String dayName;
-        final String fullText;
-        final List<String> pairs;
-        final boolean isToday;
-
-        DaySchedule(String displayDate, String dayName, String fullText, List<String> pairs, boolean isToday) {
-            this.displayDate = displayDate;
-            this.dayName = dayName;
-            this.fullText = fullText;
-            this.pairs = pairs;
-            this.isToday = isToday;
-        }
     }
 
     private static class TeacherItem {

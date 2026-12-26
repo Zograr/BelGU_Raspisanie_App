@@ -63,11 +63,14 @@ final class PegasPage {
                 + (themed ? "if(!s){s=document.createElement('style');s.id='belgu-app-palette';"
                         + "s.textContent=" + JSONObject.quote(css) + ";document.head.appendChild(s);}"
                         : "if(s)s.remove();")
-                + "})()";
+                + "return true;})()";
     }
 
     // Keep Moodle's own drawer behaviour, focus handling and close buttons.
     // Only the two floating openers move to the native menu.
+    static final String CLOSE_DRAWER = "location.origin==='" + PegasLinks.ORIGIN
+            + "'&&!document.dispatchEvent(new Event('belgu-pegas-back',{cancelable:true}))";
+
     static String drawers(int toggle) {
         return "(function(){if(location.origin!=='" + PegasLinks.ORIGIN + "')return 0;"
                 + "var left=document.querySelector('.drawer-left-toggle button[data-action=toggle],"
