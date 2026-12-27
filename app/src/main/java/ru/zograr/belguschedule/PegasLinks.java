@@ -7,6 +7,7 @@ import java.net.URISyntaxException;
 final class PegasLinks {
     static final String ORIGIN = "https://pegas.bsuedu.ru";
     static final String COURSES = ORIGIN + "/my/courses.php";
+    static final String CALENDAR = ORIGIN + "/calendar/view.php?view=upcoming";
     static final String LOGIN = ORIGIN + "/login/index.php";
     static final String RECOVERY = ORIGIN + "/login/forgot_password.php";
     static final String SEARCH = ORIGIN + "/course/search.php";
@@ -44,9 +45,13 @@ final class PegasLinks {
         return COURSES;
     }
 
+    static boolean isTask(String url) {
+        return isSite(url) && url.matches("https://pegas\\.bsuedu\\.ru/mod/(?:assign|quiz|workshop|lesson|choice|feedback|forum|data|h5pactivity|scorm)/view\\.php\\?id=[1-9][0-9]{0,9}");
+    }
+
     // Retry an identifiable view, never an action, login redirect, submitted form or quiz attempt.
     static String returnPage(String url, String fallback) {
-        if (isSite(url) && (url.equals(start(url))
+        if (isSite(url) && (url.equals(start(url)) || CALENDAR.equals(url) || isTask(url)
                 || url.matches("https://pegas\\.bsuedu\\.ru/mod/(?:page|book|folder|resource|assign|forum|quiz)/view\\.php\\?id=[0-9]{1,10}"))) {
             return url;
         }

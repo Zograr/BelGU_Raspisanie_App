@@ -127,6 +127,26 @@
         button.disabled = true;
         check(!getComputedStyle(button).transitionProperty.includes('scale'), 'disabled controls skip feedback');
     }
+    const now = 1800000000;
+    const task = {timesort: now + 90, name: 'Отчёт', eventtype: 'due', modulename: 'assign',
+        course: {fullname: 'Базы данных'}, url: 'https://pegas.bsuedu.ru/mod/assign/view.php?id=73'};
+    const earlier = {...task, timesort: now + 5, name: 'Вопросы', modulename: 'quiz',
+        eventtype: 'close', url: '/mod/quiz/view.php?id=8'};
+    const response = {events: [task, {...task}, earlier, {...task, timesort: now - 60},
+        {...task, timesort: now + 31 * 86400}, {...task, eventtype: 'open', timesort: now + 1},
+        {...task, url: 'https://other.invalid/mod/assign/view.php?id=8', name: 'Внешняя ссылка'},
+        {...task, url: '/mod/quiz/attempt.php?id=22', name: 'Попытка'},
+        {...task, timesort: now + 12, eventtype: 'course', modulename: '', name: 'Объявление'}]};
+    const items = belguDeadlines(response, now);
+    check(items.length === 4 && items[0].name === 'Вопросы', 'upcoming deadlines sorted and deduplicated');
+    check(items[0].url === 'https://pegas.bsuedu.ru/mod/quiz/view.php?id=8', 'relative quiz view link');
+    check(items.filter(x => !x.url).length === 2, 'no unsafe links or quiz attempts');
+    check(items[1].course === 'Базы данных', 'deadline shows course');
+    check(belguDeadlines({events: []}, now).length === 0, 'valid empty calendar');
+    check(belguDeadlines({error: true}, now) === null, 'calendar failure is not an empty calendar');
+    check(belguDeadlines({events: [{...task, activityname: 'Тема 5', name: 'Задание должно быть сдано',
+        description: 'private', action: {url: '/mod/assign/view.php?id=73&action=submit'}}]}, now)[0].name === 'Тема 5',
+        'prefer activity name and discard unrelated fields');
     root.remove();
     document.documentElement.dataset.pegasChecks = JSON.stringify(checks);
     const out = document.getElementById('result');

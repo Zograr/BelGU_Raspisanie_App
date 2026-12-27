@@ -56,6 +56,22 @@ class ScheduleDataHelper {
             "(?is)<a\\b[^>]*?\\s+href\\s*=\\s*['\"]" + Pattern.quote(COURSE_ADDRESS) + "(\\d{1,10})['\"]");
     private static final Pattern INLINE_TAGS = Pattern.compile("(?i)</?(?:td|nobr|small|span|b|a|img)\\b[^<>]*>");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Pattern RAW_LESSON = Pattern.compile(
+            "^(?:лек\\.|пр\\.з\\.|практ\\.|пр\\.|лаб\\.|сем\\.|конс\\.|экз\\.|зач(?:ёт)?\\.).*");
+    private static final Pattern SUBGROUP_LABEL = Pattern.compile(
+            "(?iu)(?<![\\p{L}\\p{N}_])([12])\\s*подгруппа(?![\\p{L}\\p{N}_])");
+    private static final Pattern SUBGROUP_SHORT = Pattern.compile("(?iu)п/г\\s*([12])\\b");
+    private static final Pattern PRACTICE = Pattern.compile("(?iu)^(пр\\.з\\.|лаб\\.)\\s*\\(п/г\\s*([^)]*)\\)\\s*(.+)$");
+    private static final Pattern CREDIT = Pattern.compile("(?iu)^((?:дифф?\\.?\\s*)?зач(?:[её]т)?)(?:\\.|(?=\\s))\\s*(.+)$");
+    private static final Pattern LECTURE = Pattern.compile("(?iu)^лек\\.\\s*(.+)$");
+    private static final Pattern TEACHER_PREFIX = Pattern.compile("(?iu)(?<!\\p{L})преп\\.[ \\t]*:?[ \\t]*");
+    private static final Pattern ROOM_PREFIX = Pattern.compile("(?iu)(?<!\\p{L})ауд\\.[ \\t]*:?[ \\t]*");
+    private static final Pattern BUILDING = Pattern.compile("(?iu)Учебный корпус");
+    private static final Pattern INLINE_SPACES = Pattern.compile("[ \\t]+");
+    private static final Pattern NEWLINE_SPACES = Pattern.compile(" *\\n\\s*");
+    private static final Pattern PRETTY_TEACHER = Pattern.compile("Преподаватель:\\s*");
+    private static final Pattern PRETTY_ROOM = Pattern.compile("Аудитория:\\s*");
+    private static final Pattern HYPHEN = Pattern.compile("\\s*-\\s*");
     private static final Pattern DAY_HEADER = Pattern.compile(
             "(?iu)^(\\d{2}\\.\\d{2}\\.\\d{4}\\s+(?:Понедельник|Вторник|Среда|Четверг|Пятница|Суббота|Воскресенье))(?:\\s*\\(сегодня\\))?");
     private static final Pattern PAIR_HEADING = Pattern.compile("(?iu)^\\d{1,2}\\s*пара$");
@@ -236,11 +252,13 @@ class ScheduleDataHelper {
     private static boolean dateInRange(String date, String start, String end) {
         String value = sortableDate(date);
         if (value.compareTo(start) < 0 || value.compareTo(end) > 0) return false;
-        int day = Integer.parseInt(date.substring(0, 2));
-        int month = Integer.parseInt(date.substring(3, 5));
-        if (day < 1 || month < 1 || month > 12) return false;
+        return validDate(Integer.parseInt(date.substring(6, 10)), Integer.parseInt(date.substring(3, 5)),
+                Integer.parseInt(date.substring(0, 2)));
+    }
+
+    static boolean validDate(int year, int month, int day) {
+        if (year < 1 || day < 1 || month < 1 || month > 12) return false;
         if (month == 2) {
-            int year = Integer.parseInt(date.substring(6, 10));
             boolean leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
             return day <= (leap ? 29 : 28);
         }
@@ -621,7 +639,8 @@ class ScheduleDataHelper {
         int start = -1;
         while (header.find()) {
             if (start >= 0) pairs.add(formatPair(label, normalized.substring(start, header.start())));
-            label = header.group(1).replaceAll("\\s+", " ") + "  •  " + header.group(2).replaceAll("\\s*-\\s*", " - ");
+            label = WHITESPACE.matcher(header.group(1)).replaceAll(" ") + "  •  "
+                    + HYPHEN.matcher(header.group(2)).replaceAll(" - ");
             start = header.end();
         }
         if (start >= 0) pairs.add(formatPair(label, normalized.substring(start)));
@@ -629,11 +648,11 @@ class ScheduleDataHelper {
     }
 
     private static String formatPair(String label, String raw) {
-        String body = raw.replaceAll("(?iu)(?<!\\p{L})преп\\.[ \\t]*:?[ \\t]*", "\nПреп.: ")
-                .replaceAll("(?iu)(?<!\\p{L})ауд\\.[ \\t]*:?[ \\t]*", "\nАуд.: ")
-                .replaceAll("(?iu)Учебный корпус", "учебный корпус")
-                .replaceAll("[ \\t]+", " ")
-                .replaceAll(" *\\n\\s*", "\n").trim();
+        String body = TEACHER_PREFIX.matcher(raw).replaceAll("\nПреп.: ");
+        body = ROOM_PREFIX.matcher(body).replaceAll("\nАуд.: ");
+        body = BUILDING.matcher(body).replaceAll("учебный корпус");
+        body = INLINE_SPACES.matcher(body).replaceAll(" ");
+        body = NEWLINE_SPACES.matcher(body).replaceAll("\n").trim();
         return body.isEmpty() ? label : label + "\n" + body;
     }
 
@@ -722,14 +741,14 @@ class ScheduleDataHelper {
 
     static boolean isRawLessonLine(String line) {
         String lower = line.trim().toLowerCase(RU);
-        return lower.matches("^(?:лек\\.|пр\\.з\\.|практ\\.|пр\\.|лаб\\.|сем\\.|конс\\.|экз\\.|зач(?:ёт)?\\.).*");
+        return RAW_LESSON.matcher(lower).matches();
     }
 
     static String extractSubgroupFromLine(String line) {
-        Matcher direct = Pattern.compile("(?iu)(?<![\\p{L}\\p{N}_])([12])\\s*подгруппа(?![\\p{L}\\p{N}_])").matcher(line);
+        Matcher direct = SUBGROUP_LABEL.matcher(line);
         if (direct.find()) return direct.group(1);
 
-        Matcher shortForm = Pattern.compile("(?iu)п/г\\s*([12])\\b").matcher(line);
+        Matcher shortForm = SUBGROUP_SHORT.matcher(line);
         if (shortForm.find()) return shortForm.group(1);
 
         return null;
@@ -764,27 +783,27 @@ class ScheduleDataHelper {
     }
 
     static String prettifyLessonLine(String line) {
-        String clean = line.trim().replaceAll("\\s+", " ");
-        clean = clean.replace("Преп.:", "Преподаватель:");
-        clean = clean.replace("Ауд.:", "Аудитория:");
-        clean = clean.replace("Аудитория:", "Аудитория: ").replaceAll("Аудитория:\\s+", "Аудитория: ");
-        clean = clean.replace("Преподаватель:", "Преподаватель: ").replaceAll("Преподаватель:\\s+", "Преподаватель: ");
+        String clean = WHITESPACE.matcher(line.trim()).replaceAll(" ");
+        if (clean.contains("Ауд.")) clean = clean.replace("Ауд.:", "Аудитория:");
+        if (clean.contains("Преп.")) clean = clean.replace("Преп.:", "Преподаватель:");
+        if (clean.contains("Аудитория:")) clean = PRETTY_ROOM.matcher(clean).replaceAll("Аудитория: ");
+        if (clean.contains("Преподаватель:")) clean = PRETTY_TEACHER.matcher(clean).replaceAll("Преподаватель: ");
 
-        Matcher practice = Pattern.compile("(?iu)^(пр\\.з\\.|лаб\\.)\\s*\\(п/г\\s*([^)]*)\\)\\s*(.+)$").matcher(clean);
+        Matcher practice = PRACTICE.matcher(clean);
         if (practice.find()) {
             String type = practice.group(1).toLowerCase(RU).startsWith("лаб") ? "Лабораторная" : "Практика";
-            String group = practice.group(2).replaceAll("\\s+", " ").trim();
+            String group = practice.group(2).trim();
             String subject = practice.group(3).trim();
             return type + " • " + group + " • " + subject;
         }
 
-        Matcher exam = Pattern.compile("(?iu)^((?:дифф?\\.?\\s*)?зач(?:[её]т)?)(?:\\.|(?=\\s))\\s*(.+)$").matcher(clean);
+        Matcher exam = CREDIT.matcher(clean);
         if (exam.find()) {
             String type = exam.group(1).toLowerCase(RU).startsWith("ди") ? "Дифф. зачёт" : "Зачёт";
             return type + " • " + exam.group(2).trim();
         }
 
-        Matcher lecture = Pattern.compile("(?iu)^лек\\.\\s*(.+)$").matcher(clean);
+        Matcher lecture = LECTURE.matcher(clean);
         if (lecture.find()) {
             return "Лекция • " + lecture.group(1).trim();
         }
@@ -813,7 +832,7 @@ class ScheduleDataHelper {
         text = text.replaceAll("(?iu)Нашли ошибку[\\s\\S]*$", "");
         text = text.replaceAll("(?m)^\\s*Ссылка на расписание этой группы\\s*$", "");
         text = text.replaceAll("(?m)^\\s*Группа\\s+\\d+\\s*$", "");
-        text = text.replaceAll("[ \\t]+", " ");
+        text = INLINE_SPACES.matcher(text).replaceAll(" ");
         text = text.replaceAll("(?m)^\\s+|\\s+$", "");
         return text.replaceAll("\\n{2,}", "\n").trim();
     }

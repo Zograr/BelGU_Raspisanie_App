@@ -2,10 +2,19 @@ package ru.zograr.belguschedule;
 
 import ru.zograr.belguschedule.ScheduleDataHelper.DaySchedule;
 
+import static ru.zograr.belguschedule.GradeJournal.buildApplyGradesPeriodScript;
+import static ru.zograr.belguschedule.GradeJournal.buildGetSemesterOptionsScript;
+import static ru.zograr.belguschedule.GradeJournal.buildGetWeekOptionsScript;
+import static ru.zograr.belguschedule.GradeJournal.gradesPeriodSelectors;
+import static ru.zograr.belguschedule.GradeJournal.isDekanatJournalPage;
+import static ru.zograr.belguschedule.GradeJournal.isDekanatLoginPage;
+import static ru.zograr.belguschedule.GradeJournal.isTrustedDekanatUrl;
+import static ru.zograr.belguschedule.GradeJournal.jsQuote;
+import static ru.zograr.belguschedule.GradeJournal.readGradesJsonArray;
+import static ru.zograr.belguschedule.GradeJournal.rowsMatchGradesWeek;
 import static ru.zograr.belguschedule.ScheduleDataHelper.cleanupSection;
 import static ru.zograr.belguschedule.ScheduleDataHelper.prettifyLessonLine;
 import static ru.zograr.belguschedule.ScheduleDataHelper.splitDays;
-import static ru.zograr.belguschedule.ScheduleDataHelper.splitPairs;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -82,6 +91,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -96,19 +106,18 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    private static final String PREFS = "schedule_cache";
+    static final String PREFS = "schedule_cache";
     private static final String KEY_TEXT = "last_text";
     private static final String KEY_DATE = "last_date";
     private static final String KEY_UPDATED = "last_updated";
     private static final String KEY_GROUP = "selected_group";
     private static final String KEY_SUBGROUP = "selected_subgroup";
-    private static final String KEY_SELECTED_DAY = "selected_day";
     private static final String KEY_SHOW_WEEK = "show_whole_week_v2";
     private static final String DEFAULT_GROUP = "90002595";
     private static final String PLACEHOLDER_OWNER = "YOUR_GITHUB_USERNAME";
     private static final String SCHEDULE_BASE_URL = "https://bsuedu.ru/bsu/education/schedule/groups/index.php?group=";
     private static final String DEKANAT_LOGIN_URL = "https://dekanat.bsuedu.ru/login/index.php";
-    private static final String DEKANAT_JOURNAL_URL = "https://dekanat.bsuedu.ru/blocks/bsu_teachercab/journal_spo/";
+    private static final String DEKANAT_JOURNAL_URL = GradeJournal.URL;
     private static final String[][] TEACHERS_FROM_CHAT = new String[][] {
             {"Абаполова Екатерина Сергеевна", "184510"},
             {"Абаполова Елена Александровна", "96447"},
@@ -811,6 +820,8 @@ public class MainActivity extends Activity {
     private String selectedGradesSemesterValue = "";
     private int gradesSelectionVersion;
     private int gradesPickerVersion;
+    private Runnable afterSemesterChoice;
+    private final GradesStudy gradesStudy = new GradesStudy(this);
     private final GradesCollection<JSONArray> gradesCollection = new GradesCollection<>();
     private TextView gradesResetSelectionButton;
     private boolean gradesResetSelectionButtonVisible = false;
@@ -848,6 +859,11 @@ public class MainActivity extends Activity {
     private TextView weekModeTab;
     private TextView gradesTab;
     private TextView pegasTab;
+    private TextView sessionTab;
+    private LinearLayout studyTabs;
+    private final Set<String> expandedLessons = new HashSet<>();
+    private SessionSheet sessionSheet;
+    private StudySheet orderSheet;
     private ImageButton previousGroupWeek;
     private ImageButton nextGroupWeek;
     private final Runnable scheduleClock = new Runnable() {
@@ -858,11 +874,11 @@ public class MainActivity extends Activity {
         }
     };
     private String selectedSubgroup = SUBGROUP_ALL;
-    private int selectedDayIndex = 0;
     private boolean showWholeWeek = false;
     private boolean darkMode = false;
     private String themeMode = "green_light";
     private ScheduleResult currentResult;
+    private final ScheduleResult.WeekChoice weekChoice = new ScheduleResult.WeekChoice();
     private long updateDownloadId = -1L;
     private AlertDialog updateProgressDialog;
     private LinearLayout updateProgressContent;
@@ -950,8 +966,6 @@ public class MainActivity extends Activity {
     private int border;
     private int headerStart;
     private int headerEnd;
-    private int roomChipBg;
-    private int roomChipStroke;
     private int buildingChipBg;
     private int buildingChipStroke;
     private int buildingChipText;
@@ -963,12 +977,14 @@ public class MainActivity extends Activity {
         scheduleGroup = prefs.getString(KEY_GROUP, DEFAULT_GROUP);
         scheduleUrl = buildScheduleUrl(scheduleGroup);
         selectedSubgroup = prefs.getString(KEY_SUBGROUP, SUBGROUP_ALL);
-        selectedDayIndex = prefs.getInt(KEY_SELECTED_DAY, currentDayIndex());
-        if (selectedDayIndex < 0 || selectedDayIndex > 6) selectedDayIndex = currentDayIndex();
         showWholeWeek = prefs.getBoolean(KEY_SHOW_WEEK, false);
         if (showWholeWeek && savedInstanceState != null && savedInstanceState.containsKey("group_monday")) {
             selectedGroupMonday = Calendar.getInstance();
             selectedGroupMonday.setTimeInMillis(savedInstanceState.getLong("group_monday"));
+        }
+        if (savedInstanceState != null) {
+            ArrayList<String> expanded = savedInstanceState.getStringArrayList("expanded_lessons");
+            if (expanded != null) expandedLessons.addAll(expanded);
         }
         darkMode = prefs.getBoolean(KEY_DARK_MODE, false);
         themeMode = prefs.getString(KEY_THEME_MODE, darkMode ? "green_dark" : "green_light");
@@ -982,7 +998,21 @@ public class MainActivity extends Activity {
         ScheduleWidgetProvider.updateAllWidgets(this);
         refreshSchedule();
         if (savedInstanceState != null) restorePanels(savedInstanceState);
+        else if (GradeAlerts.OPEN.equals(getIntent().getAction())) showGradesPanel();
         restoreUpdates();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (GradeAlerts.OPEN.equals(intent.getAction()) && !gradesPanelOpen) showGradesPanel();
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == GradesStudy.REQUEST_NOTIFICATIONS) {
+            gradesStudy.permissionResult(gradesPanelOpen && gradesJournalReady && dekanatStore().canResume());
+        }
     }
 
     @Override
@@ -995,6 +1025,7 @@ public class MainActivity extends Activity {
         }
         if (selectedGroupMonday != null) state.putLong("group_monday", selectedGroupMonday.getTimeInMillis());
         state.putInt("schedule_scroll", scheduleScroll.getScrollY());
+        if (!expandedLessons.isEmpty()) state.putStringArrayList("expanded_lessons", new ArrayList<>(expandedLessons));
         if (settingsOpen) state.putInt("settings_scroll", scrollPosition(settingsPanelContent));
         if (themePanelOpen) {
             rememberThemeScroll();
@@ -1040,6 +1071,10 @@ public class MainActivity extends Activity {
             state.putStringArray("subject_card", new String[]{openSubject.subject, openSubject.group,
                     openSubject.subgroup, openSubject.date, openSubject.time});
             state.putBoolean("subject_expanded", openSubject.expanded);
+        }
+        if (sessionSheet != null && sessionSheet.isShowing()) {
+            state.putString("session_date", sessionSheet.anchor);
+            state.putInt("session_scroll", sessionSheet.scroll.getScrollY());
         }
     }
 
@@ -1108,6 +1143,9 @@ public class MainActivity extends Activity {
                 showAuditoriumMenuPanel(building, room, url);
             }
         }
+        if (state.containsKey("session_date")) {
+            showExamSession(state.getString("session_date"), state.getInt("session_scroll"));
+        }
         String[] subject = state.getStringArray("subject_card");
         if (subject != null && subject.length == 5) {
             openSubject = new SubjectCard(subject[0], subject[1], subject[2], subject[3], subject[4]);
@@ -1154,16 +1192,25 @@ public class MainActivity extends Activity {
         super.onStart();
         main.removeCallbacks(scheduleClock);
         scheduleClock.run();
+        if (sessionSheet != null && sessionSheet.isShowing()) sessionSheet.refreshClocks();
+        if (headerBreathingAnimator != null && headerBreathingAnimator.isPaused()) headerBreathingAnimator.resume();
+        if (backgroundBreathingAnimator != null && backgroundBreathingAnimator.isPaused()) backgroundBreathingAnimator.resume();
     }
 
     @Override
     protected void onStop() {
         main.removeCallbacks(scheduleClock);
+        releaseHiddenSchedule();
+        if (sessionSheet != null) sessionSheet.pauseClock();
+        if (headerBreathingAnimator != null) headerBreathingAnimator.pause();
+        if (backgroundBreathingAnimator != null) backgroundBreathingAnimator.pause();
         super.onStop();
     }
 
     @Override
     protected void onDestroy() {
+        if (sessionSheet != null) sessionSheet.dismiss();
+        if (orderSheet != null) orderSheet.dismiss();
         if (openSubject != null) openSubject.dismiss();
         if (directoryPicker != null) directoryPicker.dismiss();
         if (headerBreathingAnimator != null) headerBreathingAnimator.cancel();
@@ -1286,21 +1333,10 @@ public class MainActivity extends Activity {
         refreshParams.setMarginStart(dp(6));
         headingActions.addView(refreshButton, refreshParams);
 
-        LinearLayout scheduleTabs = new LinearLayout(this);
-        scheduleTabs.setGravity(Gravity.CENTER_VERTICAL);
-        scheduleTabs.setPadding(dp(12), dp(8), dp(12), 0);
-        root.addView(scheduleTabs, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        todayModeTab = addScheduleTab(scheduleTabs, "Сегодня", 0, () -> setScheduleMode(false));
-        weekModeTab = addScheduleTab(scheduleTabs, "Неделя", 4, () -> setScheduleMode(true));
-        if (layout.splitTabs) {
-            scheduleTabs = new LinearLayout(this);
-            scheduleTabs.setPadding(dp(12), dp(4), dp(12), 0);
-            root.addView(scheduleTabs, new LinearLayout.LayoutParams(-1, -2));
-        }
-        gradesTab = addScheduleTab(scheduleTabs, "Оценки", layout.splitTabs ? 0 : 4, this::showGradesPanel);
-        pegasTab = addScheduleTab(scheduleTabs, "Пегас", 4, () -> openPegas(PegasLinks.COURSES, ""));
+        studyTabs = new LinearLayout(this);
+        studyTabs.setOrientation(LinearLayout.VERTICAL);
+        root.addView(studyTabs, new LinearLayout.LayoutParams(-1, -2));
+        buildStudyTabs();
 
         LinearLayout dateRow = new LinearLayout(this);
         dateRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1429,13 +1465,99 @@ public class MainActivity extends Activity {
         return button;
     }
 
+    private void buildStudyTabs() {
+        studyTabs.removeAllViews();
+        android.content.res.Configuration config = getResources().getConfiguration();
+        int columns = StudyTabs.columns(config.screenWidthDp, config.fontScale, Build.VERSION.SDK_INT);
+        String[] order = StudyTabs.read(getSharedPreferences(PREFS, MODE_PRIVATE).getString(StudyTabs.KEY, ""));
+        LinearLayout row = null;
+        for (int i = 0; i < order.length; i++) {
+            if (i % columns == 0) {
+                row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), i == 0 ? dp(8) : dp(3), dp(10), 0);
+                studyTabs.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            String label = StudyTabs.label(order[i]);
+            int margin = i % columns == 0 ? 0 : 3;
+            switch (order[i]) {
+                case "today": todayModeTab = addScheduleTab(row, label, margin, () -> setScheduleMode(false)); break;
+                case "week": weekModeTab = addScheduleTab(row, label, margin, () -> setScheduleMode(true)); break;
+                case "grades": gradesTab = addScheduleTab(row, label, margin, this::showGradesPanel); break;
+                case "pegas": pegasTab = addScheduleTab(row, label, margin, () -> openPegas(PegasLinks.COURSES, "")); break;
+                case "session": sessionTab = addScheduleTab(row, label, margin, this::showExamSession); break;
+                default: break;
+            }
+        }
+    }
+
+    private void showExamSession() {
+        String date = selectedGroupMonday != null && !groupDisplayedWeek.isEmpty()
+                ? ScheduleDataHelper.weekDate(groupDisplayedWeek, 0) : todayString();
+        showExamSession(date, 0);
+    }
+
+    private void showExamSession(String date, int scroll) {
+        if (sessionSheet != null && sessionSheet.isShowing()) return;
+        sessionSheet = new SessionSheet(this, ScheduleTheme.find(themeMode), subjectLoader,
+                scheduleGroup, selectedSubgroup, date, scroll);
+        sessionSheet.setOnDismissListener(dialog -> { if (dialog == sessionSheet) sessionSheet = null; });
+        sessionSheet.show();
+    }
+
+    private void editStudyTabs() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String[] order = StudyTabs.read(prefs.getString(StudyTabs.KEY, ""));
+        StudySheet sheet = new StudySheet(this, ScheduleTheme.find(themeMode), "Порядок вкладок");
+        orderSheet = sheet;
+        sheet.setOnDismissListener(dialog -> { if (dialog == orderSheet) orderSheet = null; });
+        LinearLayout rows = sheet.card(false);
+        sheet.body.addView(rows, sheet.gap(8));
+        renderTabOrder(sheet, rows, order);
+        sheet.body.addView(sheet.action("Сохранить", true, () -> {
+            prefs.edit().putString(StudyTabs.KEY, StudyTabs.encode(order)).apply();
+            buildStudyTabs();
+            updateScheduleTabs();
+            sheet.dismiss();
+        }), sheet.gap(12));
+        sheet.body.addView(sheet.action("Вернуть обычный порядок", false, () -> {
+            System.arraycopy(StudyTabs.read(""), 0, order, 0, order.length);
+            renderTabOrder(sheet, rows, order);
+        }), sheet.gap(7));
+        sheet.show();
+    }
+
+    private void renderTabOrder(StudySheet sheet, LinearLayout rows, String[] order) {
+        rows.removeAllViews();
+        for (int i = 0; i < order.length; i++) {
+            final int index = i;
+            String name = StudyTabs.label(order[i]);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(sheet.text(name, 15, textMain, true), new LinearLayout.LayoutParams(0, -2, 1));
+            for (int direction : new int[]{-1, 1}) {
+                int icon = direction < 0 ? R.drawable.ic_chevron_left : R.drawable.ic_chevron_right;
+                ImageButton change = sheet.icon(icon, name + (direction < 0 ? " выше" : " ниже"), () -> {
+                    StudyTabs.move(order, index, direction);
+                    renderTabOrder(sheet, rows, order);
+                    rows.announceForAccessibility(name + " · " + (index + direction + 1) + " из " + order.length);
+                });
+                change.setRotation(90f);
+                if (index + direction < 0 || index + direction >= order.length) change.setVisibility(View.INVISIBLE);
+                row.addView(change, sheet.square());
+            }
+            rows.addView(row, sheet.gap(0));
+            if (i < order.length - 1) addDivider(rows, 0);
+        }
+    }
+
     private TextView addScheduleTab(LinearLayout row, String title, int margin, Runnable action) {
         TextView tab = new TextView(this);
         tab.setText(title);
-        tab.setTextSize(14);
+        tab.setTextSize(13);
         tab.setMinHeight(dp(44));
-        tab.setPadding(dp(4), dp(4), dp(4), dp(4));
-        tab.setMaxLines(1);
+        tab.setPadding(dp(2), dp(4), dp(2), dp(4));
+        tab.setMaxLines(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? 1 : 2);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             tab.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         }
@@ -1458,14 +1580,17 @@ public class MainActivity extends Activity {
         showWholeWeek = wholeWeek;
         selectedGroupMonday = null;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_SHOW_WEEK, wholeWeek).apply();
-        updateScheduleTabs();
-        if (!groupDisplayedWeek.equals(resolvedGroupWeek(Calendar.getInstance()))
+        styleScheduleTab(todayModeTab, !wholeWeek);
+        styleScheduleTab(weekModeTab, wholeWeek);
+        Calendar now = Calendar.getInstance();
+        updateGroupWeekNavigation(now);
+        if (!groupDisplayedWeek.equals(resolvedGroupWeek(now))
                 || (wholeWeek && currentResult != null
                 && !ScheduleDataHelper.matchesWeek(currentResult.fullText, groupDisplayedWeek))) {
             reloadScheduleWindow();
         } else if (currentResult != null) {
-            showSchedule(currentResult);
-            setLoading(groupLoading);
+            if (renderedScheduleMoment.equals(scheduleMoment(currentResult))) showScheduleTab(currentResult);
+            else showSchedule(ScheduleResult.parse(currentResult.displayDate, currentResult.fullText));
         } else {
             showGroupWeekHeading();
         }
@@ -1479,6 +1604,9 @@ public class MainActivity extends Activity {
         styleScheduleTab(weekModeTab, showWholeWeek);
         styleScheduleTab(gradesTab, false);
         styleScheduleTab(pegasTab, false);
+        styleScheduleTab(sessionTab, false);
+        styleWeekArrow(previousGroupWeek);
+        styleWeekArrow(nextGroupWeek);
         updateGroupWeekNavigation(Calendar.getInstance());
     }
 
@@ -1497,8 +1625,6 @@ public class MainActivity extends Activity {
     private void updateGroupWeekNavigation(Calendar date) {
         previousGroupWeek.setVisibility(showWholeWeek ? View.VISIBLE : View.GONE);
         nextGroupWeek.setVisibility(showWholeWeek ? View.VISIBLE : View.GONE);
-        styleWeekArrow(previousGroupWeek);
-        styleWeekArrow(nextGroupWeek);
 
         String week = groupDisplayedWeek.isEmpty() ? resolvedGroupWeek(date) : groupDisplayedWeek;
         boolean canReturn = showWholeWeek && selectedGroupMonday != null;
@@ -1544,7 +1670,9 @@ public class MainActivity extends Activity {
     }
 
     private void animateScheduleCards(int direction) {
-        slideSchedule(listLayout, direction, 16);
+        // A full week can exceed the GPU texture limit. Animate only the visible area in that case.
+        boolean longWeek = listLayout.getHeight() > scheduleScroll.getHeight() * 2;
+        slideSchedule(!layout.scrollHeader && longWeek ? scheduleScroll : listLayout, direction, 16);
         slideSchedule(dateView, direction, 9);
     }
 
@@ -1553,7 +1681,10 @@ public class MainActivity extends Activity {
         view.setTranslationX(direction * dp(distance));
         view.setTranslationY(direction == 0 ? dp(6) : 0f);
         view.setAlpha(.76f);
-        view.animate().translationX(0).translationY(0).alpha(1).withLayer()
+        if (view != listLayout || (view.getHeight() <= scheduleScroll.getHeight() * 2 && !showWholeWeek)) {
+            view.animate().withLayer();
+        }
+        view.animate().translationX(0).translationY(0).alpha(1)
                 .setInterpolator(new DecelerateInterpolator()).setDuration(220).start();
     }
 
@@ -1891,11 +2022,25 @@ public class MainActivity extends Activity {
 
         addSettingsSection("Расписание");
         addModeSwitch();
+        LinearLayout tabs = settingsButtonCard("Порядок вкладок", "Переставить вкладки на главном экране");
+        tabs.setOnClickListener(v -> editStudyTabs());
+        addSettingsCard(tabs);
         addSubgroupChooser();
         addGroupChooser();
 
         addSettingsSection("Автообновление");
         addAutoUpdateTimeButton();
+        LinearLayout alerts = settingsButtonCard("Новые оценки", "Уведомления из журнала СПО");
+        alerts.setOnClickListener(v -> {
+            if (GradeAlerts.semester(this).isEmpty()) {
+                showGradesPanel();
+                if (gradesJournalReady) showGradeStudy(true);
+                else Toast.makeText(this, "После входа нажми «Новые оценки» в журнале", Toast.LENGTH_LONG).show();
+            } else {
+                gradesStudy.alerts(ScheduleTheme.find(themeMode), "", dekanatStore().canResume());
+            }
+        });
+        addSettingsCard(alerts);
 
         addSettingsVersionLabelToBottom();
     }
@@ -2038,19 +2183,6 @@ public class MainActivity extends Activity {
         addSettingsCard(card);
     }
 
-    private void addTeachersScheduleButton() {
-        LinearLayout card = settingsButtonCard("Расписание преподавателей",
-                "Список преподавателей, поиск и просмотр расписания");
-        card.setOnClickListener(v -> showTeachersPanel());
-        addSettingsCard(card);
-    }
-
-    private void addGradesButton() {
-        LinearLayout card = settingsButtonCard("Оценки и посещаемость",
-                "Вход в dekanat.bsuedu.ru, журнал СПО, выбор семестра и недели");
-        card.setOnClickListener(v -> showGradesPanel());
-        addSettingsCard(card);
-    }
 
     private void addAutoUpdateTimeButton() {
         LinearLayout card = settingsButtonCard("Автозагрузка расписания",
@@ -2108,12 +2240,6 @@ public class MainActivity extends Activity {
         row.addView(segment, params);
     }
 
-    private void addThemeButton() {
-        LinearLayout card = settingsButtonCard("Темы оформления",
-                "Сейчас: " + themeDisplayName(themeMode));
-        card.setOnClickListener(v -> showThemePanel());
-        addSettingsCard(card);
-    }
 
     private void showThemePanel() {
         if (themePanel == null) buildThemePanel();
@@ -2403,12 +2529,6 @@ public class MainActivity extends Activity {
         return ScheduleTheme.find(mode).name;
     }
 
-    private void addUpdateButton() {
-        LinearLayout card = settingsButtonCard("Проверить обновления",
-                "Проверка новой версии приложения на GitHub");
-        card.setOnClickListener(v -> checkForUpdates(true));
-        addSettingsCard(card);
-    }
 
     private void addSettingsVersionLabelToBottom() {
         TextView version = new TextView(this);
@@ -2435,55 +2555,10 @@ public class MainActivity extends Activity {
     }
 
 
-    private LinearLayout settingsHeroCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        card.setBackground(settingsHeroAnimatedBackground(0f));
-        card.setClickable(false);
-        card.setFocusable(false);
-        startSettingsHeroAnimation(card);
-        return card;
-    }
 
 
 
-    private void startSettingsHeroAnimation(LinearLayout card) {
-        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(4200);
-        animator.setRepeatMode(ValueAnimator.REVERSE);
-        animator.setRepeatCount(1);
-        animator.addUpdateListener(animation -> {
-            if (!settingsOpen || card.getParent() == null) {
-                animation.cancel();
-                return;
-            }
 
-            float value = (float) animation.getAnimatedValue();
-            card.setBackground(settingsHeroAnimatedBackground(value));
-        });
-        card.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override
-            public void onViewAttachedToWindow(View v) {
-            }
-
-            @Override
-            public void onViewDetachedFromWindow(View v) {
-                animator.cancel();
-            }
-        });
-        animator.start();
-    }
-
-    private GradientDrawable settingsHeroAnimatedBackground(float progress) {
-        int start = blendColor(headerStart, green, 0.10f + progress * 0.10f);
-        int end = blendColor(headerEnd, greenDark, 0.08f + progress * 0.12f);
-
-        GradientDrawable drawable = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{start, end});
-        drawable.setCornerRadius(dp(18));
-        return drawable;
-    }
 
     private int blendColor(int first, int second, float amount) {
         float a = Math.max(0f, Math.min(1f, amount));
@@ -2818,10 +2893,13 @@ public class MainActivity extends Activity {
         backgroundBreathingAnimator.setDuration(3600);
         backgroundBreathingAnimator.setRepeatCount(1);
         backgroundBreathingAnimator.setRepeatMode(ValueAnimator.REVERSE);
+        int[] lastFill = {baseBackground};
         backgroundBreathingAnimator.addUpdateListener(animation -> {
             float value = (float) animation.getAnimatedValue();
             int animatedBackground = blendColor(baseBackground, accent, darkMode ? 0.035f * value : 0.025f * value);
 
+            if (lastFill[0] == animatedBackground) return;
+            lastFill[0] = animatedBackground;
             if (appFrame != null) appFrame.setBackgroundColor(animatedBackground);
             if (rootLayout != null) rootLayout.setBackgroundColor(animatedBackground);
             if (listLayout != null) listLayout.setBackgroundColor(animatedBackground);
@@ -2847,6 +2925,9 @@ public class MainActivity extends Activity {
         headerBreathingAnimator.setDuration(2600);
         headerBreathingAnimator.setRepeatCount(1);
         headerBreathingAnimator.setRepeatMode(ValueAnimator.REVERSE);
+        int[] colors = {start, end};
+        GradientDrawable gradient = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, colors);
+        headerLayout.setBackground(gradient);
         headerBreathingAnimator.addUpdateListener(animation -> {
             if (headerLayout == null) {
                 animation.cancel();
@@ -2858,12 +2939,10 @@ public class MainActivity extends Activity {
             int animatedStart = blendColor(start, accent, 0.05f + value * 0.10f);
             int animatedEnd = blendColor(end, accent, 0.02f + value * 0.08f);
 
-            GradientDrawable drawable = new GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    new int[]{animatedStart, animatedEnd}
-            );
-            drawable.setCornerRadius(0);
-            headerLayout.setBackground(drawable);
+            if (animatedStart == colors[0] && animatedEnd == colors[1]) return;
+            colors[0] = animatedStart;
+            colors[1] = animatedEnd;
+            gradient.setColors(colors);
         });
         headerBreathingAnimator.start();
     }
@@ -3039,6 +3118,7 @@ public class MainActivity extends Activity {
             passwordInput.setText("");
             rememberPasswordCheck.setChecked(false);
             forget.setVisibility(View.GONE);
+            GradeAlerts.disable(this);
             store.endSession();
             DekanatAccountStore.IO.execute(store::forget);
             clearDekanatSession(() -> {});
@@ -3102,11 +3182,21 @@ public class MainActivity extends Activity {
         DekanatAccountStore store = dekanatStore();
         long session = store.sessionRevision();
         int version = gradesNavigationVersion;
+        boolean monitoring = !GradeAlerts.semester(this).isEmpty();
         DekanatAccountStore.IO.execute(() -> {
             boolean authenticated = false;
+            boolean sameAccount = account == null;
             if (account != null) {
                 if (account.remember) {
                     try {
+                        if (monitoring) {
+                            try {
+                                DekanatLogin previous = store.read();
+                                sameAccount = previous != null && previous.login.equals(account.login);
+                            } catch (Exception unavailable) {
+                                sameAccount = false;
+                            }
+                        }
                         store.save(account);
                         authenticated = true;
                     } catch (Exception unavailable) {
@@ -3121,6 +3211,14 @@ public class MainActivity extends Activity {
                 }
             }
             store.journalOpened(session, authenticated || resumed);
+            if (monitoring) {
+                boolean keep = sameAccount && store.canResume();
+                main.post(() -> {
+                    if (store.sessionRevision() != session) return;
+                    if (keep) GradeAlerts.signedIn(this);
+                    else GradeAlerts.disable(this);
+                });
+            }
             CookieManager.getInstance().flush();
         });
     }
@@ -3152,6 +3250,17 @@ public class MainActivity extends Activity {
         }
         return input;
     }
+    private void showGradeStudy(boolean alerts) {
+        if (selectedGradesSemester.isEmpty() && (!alerts || GradeAlerts.semester(this).isEmpty())) {
+            chooseGradesOption(true);
+            afterSemesterChoice = () -> showGradeStudy(alerts);
+            return;
+        }
+        ScheduleTheme theme = ScheduleTheme.find(themeMode);
+        if (alerts) gradesStudy.alerts(theme, selectedGradesSemester, dekanatStore().canResume());
+        else gradesStudy.showSemester(theme, selectedGradesSemester);
+    }
+
     private void addGradesTools() {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
 
@@ -3170,7 +3279,7 @@ public class MainActivity extends Activity {
             warning.addView(gradesHintHeader("Журнал СПО", "инструкция"));
 
             TextView sub = new TextView(this);
-            sub.setText("Выбери семестр и неделю, затем нажми «Собрать оценки». В списке можно отдельно посмотреть двойки и пропуски.");
+            sub.setText("Выбери семестр для статистики или уведомлений. Для списка оценок выбери ещё и неделю.");
             sub.setTextColor(textMuted);
             sub.setTextSize(13);
             sub.setLineSpacing(dp(2), 1.0f);
@@ -3210,26 +3319,27 @@ public class MainActivity extends Activity {
         collect.setOnClickListener(v -> collectGradesFromJournal());
         actionsCard.addView(collect, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams row2Params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        row2Params.setMargins(0, dp(8), 0, 0);
-        actionsCard.addView(row2, row2Params);
-
+        LinearLayout study = new LinearLayout(this);
+        boolean stack = layout.stackLesson;
+        study.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        TextView stats = gradesSmallButton("Статистика за семестр");
+        stats.setOnClickListener(v -> showGradeStudy(false));
+        TextView alerts = gradesSmallButton("Новые оценки");
+        alerts.setOnClickListener(v -> showGradeStudy(true));
+        study.addView(stats, new LinearLayout.LayoutParams(stack ? -1 : 0, -2, stack ? 0 : 1));
+        LinearLayout.LayoutParams notifyParams = new LinearLayout.LayoutParams(stack ? -1 : 0, -2, stack ? 0 : 1);
+        if (stack) notifyParams.topMargin = dp(8);
+        else notifyParams.setMarginStart(dp(8));
+        study.addView(alerts, notifyParams);
         gradesOpenJournalButton = gradesSmallButton(gradesJournalVisible ? "Закрыть журнал" : "Открыть журнал");
         gradesOpenJournalButton.setOnClickListener(v -> toggleGradesJournal(gradesOpenJournalButton));
-        LinearLayout.LayoutParams openParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        row2.addView(gradesOpenJournalButton, openParams);
-
         TextView relogin = gradesSmallButton("Войти заново");
         relogin.setOnClickListener(v -> resetDekanatLogin());
-        LinearLayout.LayoutParams reloginParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        reloginParams.setMargins(0, dp(8), 0, 0);
-        actionsCard.addView(relogin, reloginParams);
+        for (View action : new View[]{study, gradesOpenJournalButton, relogin}) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            params.topMargin = dp(8);
+            actionsCard.addView(action, params);
+        }
 
         addGradesCard(actionsCard);
 
@@ -3284,25 +3394,6 @@ public class MainActivity extends Activity {
     }
 
 
-    private boolean isTrustedDekanatUrl(String url) {
-        if (url == null) return false;
-        Uri uri = Uri.parse(url);
-        return "https".equalsIgnoreCase(uri.getScheme())
-                && "dekanat.bsuedu.ru".equalsIgnoreCase(uri.getHost())
-                && uri.getUserInfo() == null && (uri.getPort() == -1 || uri.getPort() == 443);
-    }
-
-    private boolean isDekanatLoginPage(String url) {
-        return isTrustedDekanatUrl(url) && "/login/index.php".equals(Uri.parse(url).getPath());
-    }
-
-    private boolean isDekanatJournalPage(String url) {
-        if (!isTrustedDekanatUrl(url)) return false;
-        String path = Uri.parse(url).getPath();
-        return "/blocks/bsu_teachercab/journal_spo/".equals(path)
-                || "/blocks/bsu_teachercab/journal_spo".equals(path)
-                || "/blocks/bsu_teachercab/journal_spo/index.php".equals(path);
-    }
 
     private boolean tryReloadDekanatAsHttps(WebView view, String url) {
         if (url == null) return false;
@@ -3315,6 +3406,7 @@ public class MainActivity extends Activity {
     }
 
     private void discardGradesWebView() {
+        gradesStudy.reset();
         gradesFormVersion++;
         activeDekanatLogin = null;
         invalidateGradesRequests();
@@ -3471,7 +3563,11 @@ public class MainActivity extends Activity {
 
     private void startDekanatLogin(DekanatLogin account) {
         if (isOpeningGradesJournal()) return;
-        if (account != null) dekanatStore().endSession();
+        if (account != null) {
+            if (account.remember) GradeAlerts.pause(this);
+            else GradeAlerts.disable(this);
+            dekanatStore().endSession();
+        }
         dismissGradesKeyboard();
         cancelGradesLoginCallbacks();
         discardGradesWebView();
@@ -3497,6 +3593,7 @@ public class MainActivity extends Activity {
     }
 
     private void startManualDekanatLogin() {
+        GradeAlerts.disable(this);
         dekanatStore().endSession();
         dismissGradesKeyboard();
         cancelGradesLoginCallbacks();
@@ -3514,6 +3611,7 @@ public class MainActivity extends Activity {
     }
 
     private void resetDekanatLogin() {
+        GradeAlerts.disable(this);
         cancelGradesLoginCallbacks();
         discardGradesWebView();
         gradesLoggedIn = false;
@@ -3700,10 +3798,8 @@ public class MainActivity extends Activity {
         });
     }
 
-    private String jsQuote(String value) {
-        return JSONObject.quote(value == null ? "" : value);
-    }
     private void chooseGradesOption(boolean semester) {
+        afterSemesterChoice = null;
         WebView view = gradesWebView;
         if (!gradesJournalReady || view == null || !isDekanatJournalPage(view.getUrl())) {
             Toast.makeText(this, "Дождись открытия журнала", Toast.LENGTH_SHORT).show();
@@ -3793,7 +3889,12 @@ public class MainActivity extends Activity {
                 }
                 refreshGradesSelectionViews();
                 addGradesMessage(semester ? "Семестр выбран" : "Неделя выбрана",
-                        semester ? "Теперь выбери неделю." : "Нажми «Собрать оценки», чтобы прочитать таблицу.");
+                        semester ? "Открой статистику или выбери неделю." : "Нажми «Собрать оценки», чтобы прочитать таблицу.");
+                if (semester && afterSemesterChoice != null) {
+                    Runnable action = afterSemesterChoice;
+                    afterSemesterChoice = null;
+                    action.run();
+                }
                 return;
             }
 
@@ -3847,70 +3948,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    private JSONArray readGradesJsonArray(String value) {
-        try {
-            Object result = new JSONArray("[" + value + "]").opt(0);
-            if (result instanceof JSONArray) return (JSONArray) result;
-            if (result instanceof String) return new JSONArray((String) result);
-        } catch (org.json.JSONException ignored) {}
-        return new JSONArray();
-    }
-
-    private String gradesPeriodSelectors() {
-        return "function txt(o){return (o.textContent||'').replace(/\\s+/g,' ').trim();}" +
-                "var date=/\\d{1,2}[.\\/]\\d{1,2}[.\\/](?:\\d{4}|\\d{2})(?!\\d)/g;" +
-                "function journalOption(o,semester){" +
-                "var t=txt(o).toLowerCase();if(o.disabled||!t||/^выбер/.test(t))return false;" +
-                "return semester?/^(?:семестр\\s*)?[1-8](?:\\s*семестр)?$/.test(t)" +
-                ":(t.match(date)||[]).length>=2||/^\\d{1,2}\\s*(?:-я\\s*)?недел/.test(t)||/^недел[яи]\\s*\\d{1,2}/.test(t);" +
-                "}" +
-                "function control(semester){" +
-                "var all=[].slice.call(document.querySelectorAll('select'));" +
-                "var best=null,score=0;all.forEach(function(s){" +
-                "var n=((s.name||'')+' '+(s.id||'')+' '+(s.getAttribute('aria-label')||'')).toLowerCase();" +
-                "if(s.disabled||/language|lang|язык/.test(n))return;" +
-                "var options=[].slice.call(s.options).filter(function(o){return journalOption(o,semester);});" +
-                "if(!options.length)return;" +
-                "var hint=semester?/sem|семестр/:/week|недел/;" +
-                "var points=options.length+(hint.test(n)?50:0);" +
-                "if(points>score){score=points;best=s;}" +
-                "});return best;" +
-                "}";
-    }
-
-    private String buildGetSemesterOptionsScript() {
-        return buildGradesPeriodOptionsScript(true);
-    }
-
-    private String buildGetWeekOptionsScript() {
-        return buildGradesPeriodOptionsScript(false);
-    }
-
-    private String buildGradesPeriodOptionsScript(boolean semester) {
-        return "(function(){" + gradesPeriodSelectors() +
-                "if(document.querySelector('form#login,input[type=password]'))return '[]';" +
-                "var semester=" + semester + ";var select=control(semester);if(!select)return '[]';" +
-                "return JSON.stringify([].slice.call(select.options).map(function(o,i){" +
-                "return journalOption(o,semester)?{text:txt(o),value:o.value,index:i}:null;" +
-                "}).filter(Boolean));})()";
-    }
-
-    private String buildApplyGradesPeriodScript(boolean semester, String value, String label) {
-        return "(function(){" + gradesPeriodSelectors() +
-                "var semester=" + semester + ";var select=control(semester);if(!select)return false;" +
-                "var value=" + jsQuote(value) + ";var label=" + jsQuote(label) + ";" +
-                "var choices=[].slice.call(select.options).filter(function(o){return journalOption(o,semester);});" +
-                "var option=choices.find(function(o){return o.value===value&&txt(o)===label;})" +
-                "||choices.find(function(o){return txt(o)===label;});if(!option)return false;" +
-                "if(select.selectedIndex!==option.index){" +
-                "var oldRows=new WeakMap();[].forEach.call(document.querySelectorAll('tr'),function(row){" +
-                "oldRows.set(row,{text:txt(row),first:row.firstElementChild});});" +
-                "document.__belguPreviousRows=oldRows;}" +
-                "select.selectedIndex=option.index;" +
-                "select.dispatchEvent(new Event('change',{bubbles:true}));return true;" +
-                "})()";
-    }
-
 
     private void collectGradesFromJournal() {
         WebView view = gradesWebView;
@@ -3937,12 +3974,13 @@ public class MainActivity extends Activity {
     private void collectGradesFromJournal(WebView view, int navigation, int selection, int collection, int attempt) {
         if (!isCurrentGradesPage(view, navigation) || selection != gradesSelectionVersion
                 || !gradesCollection.current(collection)) return;
-        view.evaluateJavascript(buildCollectGradesScript(), value -> {
+        view.evaluateJavascript(GradeJournal.collect(selectedGradesSemester, selectedGradesWeek), value -> {
             if (!isCurrentGradesPage(view, navigation) || selection != gradesSelectionVersion
                     || !gradesCollection.current(collection)) return;
             JSONArray rows = readGradesJsonArray(value);
             if (rows.length() > 0 && rowsMatchGradesWeek(rows, selectedGradesWeek)) {
                 if (!gradesCollection.publish(collection, rows)) return;
+                gradesStudy.updateWeek(selectedGradesSemester, selectedGradesWeek, rows);
                 cancelGradesCollection();
                 showGradesRows(rows);
             } else if (attempt < 8) {
@@ -3954,85 +3992,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    private boolean rowsMatchGradesWeek(JSONArray rows, String week) {
-        ArrayList<String> dates = new ArrayList<>(rows.length());
-        for (int i = 0; i < rows.length(); i++) {
-            JSONObject row = rows.optJSONObject(i);
-            if (row == null) return false;
-            dates.add(row.optString("date", ""));
-        }
-        return GradesWeek.matches(week, dates, rows.optJSONObject(0).optBoolean("tableUpdated", false));
-    }
-
-    private boolean shouldRetryGradesCollect(JSONArray rows) {
-        if (rows == null || rows.length() == 0) return true;
-
-        int marked = 0;
-        int withSubject = 0;
-
-        for (int i = 0; i < rows.length(); i++) {
-            try {
-                JSONObject row = rows.getJSONObject(i);
-                if (!row.optString("subject", "").trim().isEmpty()) withSubject++;
-                if (!problemMarkFromRow(row).trim().isEmpty()) marked++;
-            } catch (Exception ignored) {
-            }
-        }
-
-        // Если предметы уже есть, но оценок нет совсем, значит сайт ещё не успел дорисовать журнал.
-        return withSubject > 0 && marked == 0;
-    }
-
-    private String buildCollectGradesScript() {
-        return "(function(){" + gradesPeriodSelectors() +
-                "function different(select,label){return select&&(!select.options[select.selectedIndex]||txt(select.options[select.selectedIndex])!==label);}" +
-                "if(different(control(true)," + jsQuote(selectedGradesSemester) +
-                ")||different(control(false)," + jsQuote(selectedGradesWeek) + "))return '[]';" +
-                "if(document.querySelector('form#login,input[type=password]'))return '[]';" +
-                "function clean(s){return ((s||'')+'').replace(/\\u00a0/g,' ').replace(/\\s+/g,' ').trim();}" +
-                "function isDate(s){return !!dateOf(s);}" +
-                "function dateOf(s){var m=clean(s).match(date);return m?m[0]:'';}" +
-                "function dayName(s){s=clean(s).toLowerCase();var days=['понедельник','вторник','среда','четверг','пятница','суббота','воскресенье'];for(var i=0;i<days.length;i++){if(s.indexOf(days[i])>=0)return days[i].charAt(0).toUpperCase()+days[i].slice(1);}return '';}" +
-                "function isPair(s){s=clean(s);return /^\\d+$/.test(s)&&parseInt(s,10)>=1&&parseInt(s,10)<=8;}" +
-                "function isMark(s){var parts=clean(s).toLowerCase().split(/\\s*[,;:/()]\\s*/).filter(Boolean);" +
-                "return parts.length>0&&parts.every(function(x){" +
-                "return /^(нн?|[2-5]|(?:не)?зач\\.?|дифф\\.?\\s*зач\\.?|з)$/.test(x);});}" +
-                "function isType(s){s=clean(s).toLowerCase();return /^(п|о|л|лек|лек\\.|лаб|лаб\\.|пр|пр\\.|сем|сем\\.)$/.test(s);}" +
-                "function isHeader(s){s=clean(s).toLowerCase();return !s||s==='п'||s==='у'||s==='тема'||s.indexOf('выберите')>=0||s.indexOf('журнал')>=0;}" +
-                "function badSubject(s){s=clean(s);var low=s.toLowerCase();return isHeader(s)||isDate(s)||dayName(s)||isPair(s)||isMark(s)||isType(s)||low==='дата'||low==='день';}" +
-                "function badTheme(s){s=clean(s);return badSubject(s)||s.toLowerCase()==='тема';}" +
-                "var previous=document.__belguPreviousRows,tableUpdated=!previous,dateUpdated=false;" +
-                "function updated(tr){var old=previous&&previous.get(tr);" +
-                "return !old||old.text!==txt(tr)||old.first!==tr.firstElementChild;}" +
-                "var out=[];var currentDate='';var currentDay='';" +
-                "[].slice.call(document.querySelectorAll('tr')).forEach(function(tr){" +
-                "var cells=[].slice.call(tr.querySelectorAll('th,td')).map(function(td){return clean(td.innerText||td.textContent||'');}).filter(Boolean);" +
-                "var raw=cells.join(' | ');" +
-                "if(raw.toLowerCase().indexOf('выберите')>=0)return;" +
-                "var foundDate='';for(var di=0;di<cells.length;di++){if(isDate(cells[di])){foundDate=dateOf(cells[di]);break;}}" +
-                "if(foundDate){currentDate=foundDate;dateUpdated=updated(tr);}" +
-                "var foundDay='';for(var dd=0;dd<cells.length;dd++){foundDay=dayName(cells[dd]);if(foundDay)break;}if(foundDay)currentDay=foundDay;" +
-                "if(cells.length<2)return;" +
-                "var pairIndex=-1;for(var i=0;i<cells.length;i++){if(isPair(cells[i])){pairIndex=i;break;}}" +
-                "if(pairIndex<0)return;" +
-                "var subject='';var subjectIndex=-1;" +
-                "for(var i=pairIndex+1;i<cells.length;i++){var c=cells[i];if(!badSubject(c)&&/[А-Яа-яA-Za-z]/.test(c)){subject=c;subjectIndex=i;break;}}" +
-                "if(!subject)return;" +
-                "if(dateUpdated||updated(tr))tableUpdated=true;" +
-                "var type='';var typeIndex=-1;" +
-                "for(var i=subjectIndex+1;i<cells.length;i++){if(isType(cells[i])){type=cells[i];typeIndex=i;break;}}" +
-                "var marks=[];var markIndex=-1;" +
-                "for(var i=subjectIndex+1;i<cells.length;i++){if(i===pairIndex||i===subjectIndex||i===typeIndex)continue;var mc=cells[i];if(isMark(mc)){marks.push(mc);if(markIndex<0)markIndex=i;}}" +
-                "var theme='';" +
-                "for(var i=cells.length-1;i>subjectIndex;i--){var tc=cells[i];if(i===typeIndex||i===markIndex)continue;if(!badTheme(tc)&&tc!==subject&&/[А-Яа-яA-Za-z]/.test(tc)){theme=tc;break;}}" +
-                "var mark=marks.join(', ');" +
-                "var attendance=marks.filter(function(x){return /^(нн|н)$/i.test(x);}).join(', ').toUpperCase();" +
-                "out.push({day:currentDay,date:currentDate,lesson:cells[pairIndex],subject:subject,type:type,mark:mark,attendance:attendance,theme:theme,raw:raw});" +
-                "});" +
-                "if(out.length){out[0].tableUpdated=tableUpdated;if(tableUpdated)delete document.__belguPreviousRows;}" +
-                "return JSON.stringify(out);" +
-                "})()";
-    }
     private void showGradesRows(JSONArray rows) {
         if (gradesResultContent == null) return;
         gradesResultContent.removeAllViews();
@@ -4089,6 +4048,12 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         countsParams.setMargins(0, dp(8), 0, 0);
         summary.addView(counts, countsParams);
+        TextView statistics = gradesSmallButton("Статистика недели");
+        statistics.setOnClickListener(v -> gradesStudy.showWeek(ScheduleTheme.find(themeMode),
+                selectedGradesSemester, selectedGradesWeek, rows));
+        LinearLayout.LayoutParams statsParams = new LinearLayout.LayoutParams(-1, -2);
+        statsParams.topMargin = dp(10);
+        summary.addView(statistics, statsParams);
 
         if (problems > 0) {
             TextView problemsButton = gradesSmallButton("Показать проблемы: 2 / Н / НН (" + problems + ")");
@@ -4308,6 +4273,8 @@ public class MainActivity extends Activity {
     }
 
     private void invalidateGradesRequests() {
+        gradesStudy.dismiss();
+        afterSemesterChoice = null;
         gradesSelectionVersion++;
         gradesPickerVersion++;
         cancelGradesCollection();
@@ -4477,13 +4444,7 @@ public class MainActivity extends Activity {
     }
 
     private String problemMarkFromRow(JSONObject row) {
-        String mark = row.optString("mark", "").trim();
-        if (!mark.isEmpty()) return mark;
-        String attendance = row.optString("attendance", "").trim().toUpperCase(ru);
-        if (attendance.equals("Н") || attendance.equals("НН")) return attendance;
-        String cells = row.optString("cells", "");
-        return GradesMark.fromColumns(cells.isEmpty() ? row.optString("raw", "") : cells,
-                row.optString("subject", ""));
+        return GradeJournal.mark(row);
     }
 
 
@@ -5458,75 +5419,6 @@ public class MainActivity extends Activity {
         return view;
     }
 
-    private void addProblemRowCard(JSONObject row) {
-        LinearLayout card = settingsCard();
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(13), dp(14), dp(13));
-
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        card.addView(top);
-
-        TextView subject = new TextView(this);
-        subject.setText(row.optString("subject", "Предмет"));
-        bindGradeSubject(subject, row);
-        subject.setTextColor(textMain);
-        subject.setTextSize(18);
-        subject.setTypeface(Typeface.DEFAULT_BOLD);
-        subject.setSingleLine(false);
-        top.addView(subject, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
-        String markText = row.optString("mark", "").trim();
-        TextView mark = new TextView(this);
-        mark.setText(markText.isEmpty() ? "—" : markText.toUpperCase(ru));
-        mark.setTextColor(Color.WHITE);
-        mark.setTextSize(markText.length() <= 2 ? 20 : 15);
-        mark.setTypeface(Typeface.DEFAULT_BOLD);
-        mark.setGravity(Gravity.CENTER);
-        mark.setMinWidth(dp(54));
-        mark.setMinimumHeight(dp(42));
-        mark.setPadding(dp(13), dp(7), dp(13), dp(7));
-        mark.setBackground(pillBackground(gradeColor(markText), gradeColor(markText)));
-        LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        markParams.setMargins(dp(10), 0, 0, 0);
-        top.addView(mark, markParams);
-
-        LinearLayout chips = new LinearLayout(this);
-        chips.setOrientation(LinearLayout.HORIZONTAL);
-        chips.setGravity(Gravity.CENTER_VERTICAL);
-        chips.setPadding(0, dp(10), 0, 0);
-        card.addView(chips);
-
-        addGradeChip(chips, row.optString("lesson", "").isEmpty()
-                ? "пара —"
-                : row.optString("lesson", "") + " пара");
-        if (!row.optString("type", "").isEmpty()) {
-            addGradeChip(chips, "Формат: " + row.optString("type", ""));
-        }
-
-        String details = "";
-        if (!row.optString("date", "").isEmpty()) details += "Дата: " + row.optString("date", "");
-        if (!row.optString("theme", "").isEmpty()) {
-            details += (details.isEmpty() ? "" : "\n") + "Тема: " + row.optString("theme", "");
-        }
-
-        TextView info = new TextView(this);
-        info.setText(details.isEmpty() ? "Информация по занятию не указана" : details);
-        info.setTextColor(textMuted);
-        info.setTextSize(13);
-        info.setLineSpacing(dp(2), 1.0f);
-        LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        infoParams.setMargins(0, dp(8), 0, 0);
-        card.addView(info, infoParams);
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, 0, 0, dp(10));
-        gradesResultContent.addView(card, params);
-    }
     private void showCachedTeacherSchedule(TeacherItem teacher) {
         if (teachersPanelContent == null) return;
 
@@ -5828,14 +5720,6 @@ public class MainActivity extends Activity {
         return builder.toString();
     }
 
-    private String cleanupTeacherScheduleRawText(String text) {
-        return text.replaceAll("(?im)^.*Факультет:.*$", "")
-                .replaceAll("(?im)^.*Кафедра:.*$", "")
-                .replaceAll("(?im)^.*Преподаватель:.*$", "")
-                .replaceAll("(?im)^.*Введите № группы.*$", "")
-                .replaceAll("\\n{3,}", "\\n\\n")
-                .trim();
-    }
 
     private void showEasterEgg() {
         if (easterEggPanel == null) {
@@ -5903,9 +5787,6 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private void selectDay(int dayIndex) {
-        selectedDayIndex = currentDayIndex();
-    }
 
     private void selectSubgroup(String subgroup) {
         selectedSubgroup = subgroup;
@@ -5962,20 +5843,11 @@ public class MainActivity extends Activity {
         border = theme.border;
         headerStart = theme.headerStart;
         headerEnd = theme.headerEnd;
-        roomChipBg = theme.roomBackground;
-        roomChipStroke = theme.roomBorder;
         buildingChipBg = theme.buildingBackground;
         buildingChipStroke = theme.buildingBorder;
         buildingChipText = theme.buildingText;
     }
 
-    private void toggleTheme() {
-        ScheduleTheme current = ScheduleTheme.find(themeMode);
-        String family = current.id.replaceFirst("_(light|dark)$", "").replaceFirst("^amoled_", "");
-        ScheduleTheme target = ScheduleTheme.find(family + (current.isDark() ? "_light" : "_dark"));
-        if (!current.isDark() && !target.isDark()) target = ScheduleTheme.find("green_dark");
-        setThemeMode(target.id);
-    }
 
     private void applyThemeToViews() {
         applyPalette();
@@ -6017,11 +5889,11 @@ public class MainActivity extends Activity {
     private String automaticGroupWeek(Calendar date) {
         String currentWeek = ScheduleDataHelper.weekKey(date, false);
         String cached = ScheduleDataHelper.scheduleCache(this, scheduleGroup, true, currentWeek).text;
-        return ScheduleDataHelper.shouldPreviewNextWeek(cached, date, selectedSubgroup)
-                ? ScheduleDataHelper.nextWeekKey(date) : currentWeek;
+        return weekChoice.resolve(date, currentWeek, cached, selectedSubgroup);
     }
 
     private void reloadScheduleWindow() {
+        expandedLessons.clear();
         currentResult = null;
         listLayout.removeAllViews();
         scheduleScroll.scrollTo(0, 0);
@@ -6135,7 +6007,7 @@ public class MainActivity extends Activity {
         weekCourses = courses;
         String fetchedWeek = groupFetchWeek;
         String cached = ScheduleDataHelper.scheduleCache(this, scheduleGroup, true, fetchedWeek).text;
-        ScheduleResult result = parseSchedule(todayString(), text);
+        ScheduleResult result = ScheduleResult.parse(todayString(), text);
         boolean unchanged = scheduleContentKey(cached).equals(scheduleContentKey(result.fullText));
         Calendar date = Calendar.getInstance();
         if (fetchedWeek.equals(ScheduleDataHelper.weekKey(date, false))) {
@@ -6168,49 +6040,47 @@ public class MainActivity extends Activity {
     }
 
 
-    private ScheduleResult parseSchedule(String displayDate, String section) {
-        String clean = cleanupSection(section);
-        List<DaySchedule> days = splitDays(clean);
-
-        if (days.isEmpty()) {
-            List<String> pairs = splitPairs(clean);
-            if (!pairs.isEmpty()) {
-                days.add(new DaySchedule(displayDate, "Сегодня", clean, pairs, displayDate.equals(todayString())));
-            }
-        }
-
-        DaySchedule today = findTodaySchedule(days);
-        List<String> todayPairs = today == null ? new ArrayList<>() : today.pairs;
-        return new ScheduleResult(today == null ? displayDate : today.displayDate, clean, todayPairs, days);
-    }
-
-    private DaySchedule findTodaySchedule(List<DaySchedule> days) {
-        return ScheduleDataHelper.findToday(days);
-    }
-
     private void showSchedule(ScheduleResult result) {
         currentResult = result;
         renderedScheduleMoment = scheduleMoment(result);
         setLoading(groupLoading);
         listLayout.removeAllViews();
+        showScheduleTab(result);
+    }
 
-        if (showWholeWeek || groupDisplayedWeek.equals(ScheduleDataHelper.nextWeekKey(Calendar.getInstance()))) {
-            showWholeWeekSchedule(result);
-        } else {
-            showTodaySchedule(result);
+    /** At most two pages for a single snapshot, theme, minute state and subgroup.
+     * Changing any of those uses showSchedule() and releases both pages. */
+    private void showScheduleTab(ScheduleResult result) {
+        boolean week = showWholeWeek || groupDisplayedWeek.equals(ScheduleDataHelper.nextWeekKey(Calendar.getInstance()));
+        showGroupWeekHeading();
+        View match = null;
+        for (int i = 0; i < listLayout.getChildCount(); i++) {
+            View page = listLayout.getChildAt(i);
+            boolean selected = Boolean.valueOf(week).equals(page.getTag());
+            page.setVisibility(selected ? View.VISIBLE : View.GONE);
+            if (selected) match = page;
         }
+        if (match != null) {
+            summaryView.setText((CharSequence) match.getTag(R.id.schedule_summary));
+            return;
+        }
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setTag(week);
+        if (week) showWholeWeekSchedule(result, page);
+        else showTodaySchedule(result, page);
+        page.setTag(R.id.schedule_summary, summaryView.getText());
+        listLayout.addView(page, new LinearLayout.LayoutParams(-1, -2));
+    }
 
+    private void releaseHiddenSchedule() {
+        for (int i = listLayout.getChildCount() - 1; i >= 0; i--) {
+            if (listLayout.getChildAt(i).getVisibility() == View.GONE) listLayout.removeViewAt(i);
+        }
     }
 
     private String scheduleMoment(ScheduleResult result) {
-        StringBuilder state = new StringBuilder(todayString());
-        DaySchedule today = findTodaySchedule(result.days);
-        if (today != null) {
-            for (String pair : today.pairs) {
-                state.append(isCurrentPair(parsePairCard(pair)) ? '1' : '0');
-            }
-        }
-        return state.toString();
+        return result.moment(todayString(), ScheduleDataHelper.minutesNow());
     }
 
     private void refreshScheduleClock() {
@@ -6220,11 +6090,14 @@ public class MainActivity extends Activity {
             reloadScheduleWindow();
             return;
         }
-        if (groupLoading || currentResult == null || renderedScheduleMoment.equals(scheduleMoment(currentResult))) {
-            return;
-        }
+        if (groupLoading || currentResult == null) return;
+        String today = todayString();
+        String moment = currentResult.moment(today, ScheduleDataHelper.minutesNow());
+        if (renderedScheduleMoment.equals(moment)) return;
         updateGroupWeekNavigation(now);
-        renderScheduleKeepingPosition(parseSchedule(currentResult.displayDate, currentResult.fullText));
+        // Only a date change can invalidate the "today" flags in the day headers.
+        renderScheduleKeepingPosition(renderedScheduleMoment.startsWith(today) ? currentResult
+                : ScheduleResult.parse(currentResult.displayDate, currentResult.fullText));
     }
 
     private void renderScheduleKeepingPosition(ScheduleResult result) {
@@ -6233,17 +6106,16 @@ public class MainActivity extends Activity {
         scheduleScroll.post(() -> scheduleScroll.scrollTo(0, scrollY));
     }
 
-    private void showTodaySchedule(ScheduleResult result) {
-        DaySchedule today = findTodaySchedule(result.days);
-        titleView.setText("Расписание");
-        List<String> visiblePairs = today == null ? new ArrayList<>() : filterPairsForSubgroup(today.pairs);
+    private void showTodaySchedule(ScheduleResult result, LinearLayout page) {
+        DaySchedule today = ScheduleDataHelper.findToday(result.days);
+        List<String> visiblePairs = today == null ? Collections.emptyList() : result.visible(today, selectedSubgroup);
         summaryView.setText(pairCountText(visiblePairs.size()));
 
         if (visiblePairs.isEmpty()) {
-            addMessageCard("Пар не найдено", "Для выбранной подгруппы на сегодня пары не найдены. Проверь режим «Неделя» или переключись на «Все».");
+            addMessageCard(page, "Пар не найдено", "Для выбранной подгруппы на сегодня пары не найдены. Проверь режим «Неделя» или переключись на «Все».");
         } else {
             for (String pair : visiblePairs) {
-                addCompactPairCard(listLayout, pair, today.displayDate);
+                addCompactPairCard(page, pair, today.displayDate);
             }
         }
     }
@@ -6257,26 +6129,25 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showWholeWeekSchedule(ScheduleResult result) {
-        showGroupWeekHeading();
+    private void showWholeWeekSchedule(ScheduleResult result, LinearLayout page) {
         int total = 0;
         int visibleDays = 0;
         for (DaySchedule day : result.days) {
-            int count = filterPairsForSubgroup(day.pairs).size();
+            int count = result.visible(day, selectedSubgroup).size();
             total += count;
             if (count > 0) visibleDays++;
         }
         summaryView.setText(pairCountText(total) + " • " + visibleDays + " дн.");
 
         if (total <= 0) {
-            addMessageCard("Пар не найдено", "Для выбранной подгруппы на этой неделе пары не найдены. Можно переключиться на «Все подгруппы».");
+            addMessageCard(page, "Пар не найдено", "Для выбранной подгруппы на этой неделе пары не найдены. Можно переключиться на «Все подгруппы».");
             return;
         }
 
         for (DaySchedule day : result.days) {
-            List<String> visiblePairs = filterPairsForSubgroup(day.pairs);
+            List<String> visiblePairs = result.visible(day, selectedSubgroup);
             if (!visiblePairs.isEmpty()) {
-                addDayBlock(day, visiblePairs);
+                addDayBlock(page, day, visiblePairs);
             }
         }
     }
@@ -6298,7 +6169,7 @@ public class MainActivity extends Activity {
         ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, scheduleGroup,
                 true, groupDisplayedWeek);
         if (!saved.text.isEmpty()) {
-            showSchedule(parseSchedule(saved.date, saved.text));
+            showSchedule(ScheduleResult.parse(saved.date, saved.text));
         }
     }
 
@@ -6312,13 +6183,14 @@ public class MainActivity extends Activity {
         ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, scheduleGroup,
                 true, groupDisplayedWeek);
         if (!saved.text.isEmpty()) {
-            showSchedule(parseSchedule(saved.date, saved.text));
+            showSchedule(ScheduleResult.parse(saved.date, saved.text));
             statusView.setText(saved.updated.isEmpty() ? "Из памяти телефона" : "Сохранено " + saved.updated);
             statusView.setContentDescription(message + " " + statusView.getText());
         } else {
             listLayout.removeAllViews();
             summaryView.setText("");
-            LinearLayout errorCard = addMessageCard("Не удалось загрузить расписание", message);
+            currentResult = null;
+            LinearLayout errorCard = addMessageCard(listLayout, "Не удалось загрузить расписание", message);
             TextView openSite = dialogAction("Открыть сайт БелГУ", false, this::openGroupScheduleSite);
             LinearLayout.LayoutParams siteParams = new LinearLayout.LayoutParams(-1, -2);
             siteParams.topMargin = dp(10);
@@ -6335,10 +6207,10 @@ public class MainActivity extends Activity {
     }
 
 
-    private void addDayBlock(DaySchedule day, List<String> pairs) {
+    private void addDayBlock(LinearLayout page, DaySchedule day, List<String> pairs) {
         LinearLayout dayCard = scheduleDay(day, pairs.size());
         for (String pair : pairs) addWeekLesson(dayCard, pair, day, false);
-        listLayout.addView(dayCard, dayMargins());
+        page.addView(dayCard, dayMargins());
     }
 
     private LinearLayout.LayoutParams dayMargins() {
@@ -6445,6 +6317,7 @@ public class MainActivity extends Activity {
             }
         } else {
             addGroupLessonLinks(row, parsed, true);
+            bindLessonReveal(row, time, name, day.displayDate, parsed.time, subject);
         }
     }
 
@@ -6516,11 +6389,11 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
 
     String lessonLine = extractLessonTitle(parsed);
 
+    TextView lessonView = new TextView(this);
     if (!lessonLine.isEmpty()) {
-        TextView lessonView = new TextView(this);
         lessonView.setText(lessonLine);
-        bindSubject(lessonView, lessonLine, date, parsed.time, scheduleGroup);
         lessonView.setTextColor(textMain);
+        bindSubject(lessonView, lessonLine, date, parsed.time, scheduleGroup);
         lessonView.setTextSize(15);
         lessonView.setTypeface(Typeface.DEFAULT_BOLD);
         lessonView.setLineSpacing(dp(1), 1.0f);
@@ -6531,12 +6404,61 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
     }
 
     addGroupLessonLinks(item, parsed, false);
+    bindLessonReveal(item, timeView, lessonLine, date, parsed.time, lessonView);
 
     LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
     itemParams.setMargins(0, 0, 0, dp(6));
     parent.addView(item, itemParams);
 }
+
+    private void bindLessonReveal(LinearLayout card, TextView time, String label, String date,
+                                  String hours, TextView title) {
+        if (label.isEmpty() || hours == null || hours.isEmpty() || !title.hasOnClickListeners()) return;
+        String key = scheduleGroup + "/" + selectedSubgroup + "/" + date + "/" + hours + "/" + label;
+        UiIcons.end(time, R.drawable.ic_chevron_down, 14);
+        time.setMinHeight(dp(40));
+        time.setFocusable(true);
+        UiIcons.press(time);
+        class Toggle implements View.OnClickListener {
+            private LessonReveal details;
+            void set(boolean open, boolean animate) {
+                if (open && details == null) {
+                    details = new LessonReveal(MainActivity.this);
+                    card.addView(details, new LinearLayout.LayoutParams(-1, -2));
+                    addDivider(details, 0);
+                    int[] range = ScheduleDataHelper.lessonTime(hours);
+                    int minutes = range == null ? 0 : (range[1] - range[0] + 1440) % 1440;
+                    TextView description = scheduleText(date + (minutes > 0 ? "  ·  " + minutes + " мин" : ""),
+                            13, textMuted, false);
+                    description.setPadding(dp(4), dp(8), dp(4), 0);
+                    details.addView(description);
+                    String name = SubjectSchedule.title(label);
+                    String id = weekCourses == null ? "" : weekCourses.lookup(scheduleGroup, date, name);
+                    String url = id.isEmpty() ? PegasLinks.SEARCH + "?search=" + Uri.encode(SubjectSchedule.searchTitle(name))
+                            : PegasLinks.COURSE + id;
+                    LinearLayout actions = new LinearLayout(MainActivity.this);
+                    actions.setOrientation(LinearLayout.VERTICAL);
+                    addQuickActions(actions, "О предмете", title::performClick,
+                            id.isEmpty() ? "Найти в Пегасе" : "Курс в Пегасе", () -> openPegas(url, name));
+                    details.addView(actions);
+                }
+                if (details != null) details.reveal(open, animate);
+                UiIcons.expanded(time, open);
+                time.setContentDescription((open ? "Свернуть пару" : "Раскрыть пару") + " · " + hours
+                        + " · " + label);
+            }
+            @Override public void onClick(View view) {
+                boolean open = details == null || !details.isOpen();
+                releaseHiddenSchedule();
+                if (open) expandedLessons.add(key); else expandedLessons.remove(key);
+                set(open, true);
+            }
+        }
+        Toggle toggle = new Toggle();
+        time.setOnClickListener(toggle);
+        toggle.set(expandedLessons.contains(key), false);
+    }
 
     private void openPegas(String url, String subject) {
         Intent intent = new Intent(this, Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
@@ -6572,7 +6494,8 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
 
     private void bindSubject(TextView view, String label, String date, String time, String group) {
         String subject = SubjectSchedule.title(label);
-        if (subject.isEmpty() || subject.equals("Предмет не указан") || !date.matches("\\d{2}\\.\\d{2}\\.\\d{4}")) return;
+        if (subject.isEmpty() || subject.equals("Предмет не указан")
+                || !SubjectSchedule.PRINTED_DATE.matcher(date).matches()) return;
         String rowSubgroup = ScheduleDataHelper.extractSubgroupFromLine(label);
         String subgroup = rowSubgroup != null ? rowSubgroup
                 : scheduleGroup.equals(group) ? selectedSubgroup : SUBGROUP_ALL;
@@ -6689,7 +6612,6 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
             if (!force) {
                 entry = null;
                 summary = null;
-                expanded = false;
                 period.setText("");
                 UiIcons.end(period, 0, 0);
                 period.setEnabled(false);
@@ -6808,12 +6730,40 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         }
 
         private void addLessons(boolean regular, String heading) {
-            int count = 0;
+            List<SubjectSchedule.Lesson> matching = new ArrayList<>();
             for (SubjectSchedule.Lesson lesson : summary.upcoming) {
-                if (lesson.regular != regular) continue;
-                if (count++ == 0) details.addView(text(heading, 16, textMain, true), spaced(15));
-                if (regular && count > 3 && !expanded) continue;
-                String day = new SimpleDateFormat("EEE, d MMM", ru).format(SemesterDates.calendar(lesson.day).getTime());
+                if (lesson.regular == regular) matching.add(lesson);
+            }
+            if (matching.isEmpty()) return;
+            details.addView(text(heading, 16, textMain, true), spaced(15));
+            int visible = regular ? Math.min(3, matching.size()) : matching.size();
+            addLessonRows(details, matching.subList(0, visible));
+            if (visible == matching.size()) return;
+            List<SubjectSchedule.Lesson> rest = matching.subList(visible, matching.size());
+            LessonReveal more = new LessonReveal(MainActivity.this);
+            String all = "Все оставшиеся пары (" + matching.size() + ")";
+            TextView toggle = dialogAction(expanded ? "Свернуть" : all, false, null);
+            UiIcons.end(toggle, R.drawable.ic_chevron_down, 18);
+            details.addView(toggle, spaced(8));
+            details.addView(more, spaced(0));
+            if (expanded) {
+                addLessonRows(more, rest);
+                more.reveal(true, false);
+                UiIcons.expanded(toggle, true);
+            }
+            toggle.setOnClickListener(v -> {
+                expanded = !expanded;
+                if (expanded && more.getChildCount() == 0) addLessonRows(more, rest);
+                toggle.setText(expanded ? "Свернуть" : all);
+                UiIcons.expanded(toggle, expanded);
+                more.reveal(expanded, true);
+            });
+        }
+
+        private void addLessonRows(LinearLayout parent, List<SubjectSchedule.Lesson> lessons) {
+            SimpleDateFormat format = new SimpleDateFormat("EEE, d MMM", ru);
+            for (SubjectSchedule.Lesson lesson : lessons) {
+                String day = format.format(SemesterDates.calendar(lesson.day).getTime());
                 String time = lesson.time.replace(" - ", "–");
                 LinearLayout row = column();
                 row.setPadding(dp(11), dp(8), dp(11), dp(8));
@@ -6821,13 +6771,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
                 row.addView(text(day + "  ·  " + time, 14, textMain, true));
                 String place = shortRoom(lesson.place);
                 row.addView(text(lesson.kind + (place.isEmpty() ? "" : "  ·  " + place), 13, textMuted, false));
-                details.addView(row, spaced(6));
-            }
-            if (regular && count > 3) {
-                details.addView(dialogAction(expanded ? "Свернуть" : "Все оставшиеся пары (" + count + ")", false, () -> {
-                    expanded = !expanded;
-                    render();
-                }), spaced(8));
+                parent.addView(row, spaced(6));
             }
         }
 
@@ -7017,82 +6961,6 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         showAuditoriumSchedulePanel(entry[0], entry[1], entry[2], groupDisplayedWeek, false);
     }
 
-private void addBodyLine(LinearLayout parent, String text, boolean important, int color) {
-
-        TextView lineView = new TextView(this);
-        lineView.setText(text);
-        lineView.setTextColor(color);
-        lineView.setTextSize(important ? 16 : 14);
-        lineView.setTypeface(important ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        lineView.setLineSpacing(dp(1), 1.0f);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, dp(8), 0, 0);
-        parent.addView(lineView, params);
-    }
-
-    private void addLocationBlock(LinearLayout parent, String line) {
-        String[] parts = roomBuildingFromPlace(line);
-        String room = parts[0];
-        String building = parts[1];
-        if (room.isEmpty() && building.isEmpty()) return;
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        boxParams.setMargins(0, dp(12), 0, 0);
-        parent.addView(box, boxParams);
-
-        if (!room.isEmpty()) {
-            addLocationCard(box, "Аудитория", room, roomChipBg, roomChipStroke,
-                    darkMode ? Color.rgb(183, 230, 194) : Color.rgb(60, 116, 73),
-                    darkMode ? Color.rgb(245, 252, 246) : Color.rgb(31, 69, 41),
-                    room, building, true);
-        }
-        if (!building.isEmpty()) {
-            addLocationCard(box, "Корпус", formatBuildingValue(building), buildingChipBg, buildingChipStroke,
-                    darkMode ? Color.rgb(195, 241, 205) : Color.rgb(45, 106, 62),
-                    buildingChipText,
-                    "", building, true);
-        }
-    }
-
-    private void addLocationCard(LinearLayout parent, String label, String value, int bgColor, int strokeColor, int labelColor, int valueColor, String room, String building, boolean todayMode) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(10), dp(9), dp(12), dp(9));
-        card.setBackground(locationBackground(bgColor, strokeColor));
-
-        TextView labelView = new TextView(this);
-        labelView.setText(label);
-        labelView.setTextColor(labelColor);
-        labelView.setTextSize(12);
-        labelView.setTypeface(Typeface.DEFAULT_BOLD);
-        labelView.setGravity(Gravity.CENTER);
-        labelView.setPadding(dp(10), dp(5), dp(10), dp(5));
-        labelView.setBackground(pillBackground(darkMode
-                ? Color.argb(58, 183, 230, 194)
-                : Color.argb(72, 61, 137, 79), Color.TRANSPARENT));
-        card.addView(labelView);
-
-        TextView valueView = new TextView(this);
-        valueView.setText(value);
-        valueView.setTextColor(valueColor);
-        valueView.setTextSize(18);
-        valueView.setTypeface(Typeface.DEFAULT_BOLD);
-        valueView.setSingleLine(false);
-        LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        valueParams.setMargins(dp(12), 0, 0, 0);
-        card.addView(valueView, valueParams);
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, 0, 0, dp(8));
-        parent.addView(card, params);
-    }
 
     private GradientDrawable locationBackground(int color, int strokeColor) {
         GradientDrawable drawable = new GradientDrawable();
@@ -7142,7 +7010,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
                 (!line.startsWith("Преподаватель:") && !line.startsWith("Аудитория:"));
     }
 
-    private LinearLayout addMessageCard(String title, String message) {
+    private LinearLayout addMessageCard(LinearLayout page, String title, String message) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(16), dp(15), dp(16), dp(15));
@@ -7166,7 +7034,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         msgParams.setMargins(0, dp(8), 0, 0);
         card.addView(messageText, msgParams);
 
-        listLayout.addView(card, new LinearLayout.LayoutParams(
+        page.addView(card, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         return card;
     }
@@ -8423,23 +8291,9 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
         return new String[]{room, building};
     }
-    private void showAuditoriumScheduleInfo() {
-        showAuditoriumMenuPanel();
-    }
 
 
 
-    private void openUrl(String url) {
-        if (url == null || url.trim().isEmpty()) {
-            Toast.makeText(this, "Ссылка пустая", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (Exception e) {
-            Toast.makeText(this, "Не удалось открыть ссылку", Toast.LENGTH_SHORT).show();
-        }
-    }
 
     private String currentVersionName() {
         try {
@@ -8497,36 +8351,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         return Math.round(value * density);
     }
 
-    private int currentDayIndex() {
-        int day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK);
-        return (day + 5) % 7; // Monday = 0, Sunday = 6
-    }
-
-    private Calendar calendarForSelectedDay() {
-        Calendar calendar = Calendar.getInstance(ru);
-        int currentIndex = currentDayIndex();
-        calendar.add(Calendar.DAY_OF_MONTH, selectedDayIndex - currentIndex);
-        return calendar;
-    }
-
-    private String selectedDateString() {
-        return new SimpleDateFormat("dd.MM.yyyy", ru).format(calendarForSelectedDay().getTime());
-    }
-
-    private String dateForDayIndex(int dayIndex) {
-        int oldIndex = selectedDayIndex;
-        selectedDayIndex = dayIndex;
-        String date = selectedDateString();
-        selectedDayIndex = oldIndex;
-        return date;
-    }
-
-    private String selectedDayNameShort() {
-        String[] names = {"Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"};
-        if (selectedDayIndex == currentDayIndex()) return "Сегодня";
-        if (selectedDayIndex >= 0 && selectedDayIndex < names.length) return names[selectedDayIndex];
-        return "День";
-    }
 
     private String todayString() {
         return new SimpleDateFormat("dd.MM.yyyy", ru).format(Calendar.getInstance().getTime());
@@ -8548,19 +8372,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         }
     }
 
-    private static class ScheduleResult {
-        final String displayDate;
-        final String fullText;
-        final List<String> pairs;
-        final List<DaySchedule> days;
-
-        ScheduleResult(String displayDate, String fullText, List<String> pairs, List<DaySchedule> days) {
-            this.displayDate = displayDate;
-            this.fullText = fullText;
-            this.pairs = pairs;
-            this.days = days;
-        }
-    }
 
     private static class UpdateInfo {
         final String tagName;

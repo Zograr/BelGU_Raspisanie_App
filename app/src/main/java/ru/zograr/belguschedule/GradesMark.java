@@ -15,6 +15,10 @@ final class GradesMark {
         return Pattern.compile("(?<![\\p{L}\\p{N}])(?:" + alternatives + ")(?![\\p{L}\\p{N}])");
     }
 
+    static boolean closedAbsence(String mark) {
+        return CLOSED.matcher(mark).find();
+    }
+
     static boolean problem(String value) {
         String mark = value.toLowerCase(Locale.ROOT);
         return FAIL.matcher(mark).find() || ABSENCE.matcher(CLOSED.matcher(mark).replaceAll("")).find();

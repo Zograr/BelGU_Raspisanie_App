@@ -1,7 +1,12 @@
 package ru.zograr.belguschedule;
 
-import java.util.GregorianCalendar;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -9,6 +14,42 @@ import java.util.regex.Pattern;
 final class GradesWeek {
     private static final Pattern DATE = Pattern.compile(
             "(?<!\\d)(\\d{1,2})[./](\\d{1,2})[./](\\d{4}|\\d{2})(?!\\d)");
+
+    static String termLabel(String text) {
+        return text.length() == 1 && Character.isDigit(text.charAt(0)) ? text + "-й семестр" : text;
+    }
+
+    static List<String> pollWindow(List<String> available, int offset) {
+        int n = available.size();
+        if (n <= 3) return available;
+        List<String> result = new ArrayList<>(available.subList(n - 2, n));
+        result.add(available.get(Math.max(0, offset) % (n - 2)));
+        return result;
+    }
+
+    static int firstDay(String label) {
+        Matcher match = DATE.matcher(label);
+        return match.find() ? day(match) : 0;
+    }
+
+    static List<String> available(List<String> labels, int today) {
+        Map<String, Integer> dates = new LinkedHashMap<>();
+        Set<Integer> starts = new HashSet<>();
+        boolean dated = true;
+        for (String label : labels) {
+            if (label == null || label.trim().isEmpty()) continue;
+            Matcher match = DATE.matcher(label);
+            int from = 0;
+            if (match.find()) {
+                from = day(match);
+                if (from == 0 || from > today || !starts.add(from)) continue;
+            } else dated = false;
+            dates.put(label, from);
+        }
+        List<String> result = new ArrayList<>(dates.keySet());
+        if (dated) Collections.sort(result, (a, b) -> Integer.compare(dates.get(a), dates.get(b)));
+        return result;
+    }
 
     static boolean matches(String week, List<String> dates, boolean tableUpdated) {
         if (week == null || week.trim().isEmpty() || dates.isEmpty()) return false;
@@ -36,14 +77,7 @@ final class GradesWeek {
         if (date.group(3).length() == 2) year += 2000;
         int month = Integer.parseInt(date.group(2));
         int day = Integer.parseInt(date.group(1));
-        GregorianCalendar calendar = new GregorianCalendar(year, month - 1, day);
-        calendar.setLenient(false);
-        try {
-            calendar.getTimeInMillis();
-            return year * 10000 + month * 100 + day;
-        } catch (IllegalArgumentException invalidDate) {
-            return 0;
-        }
+        return ScheduleDataHelper.validDate(year, month, day) ? year * 10000 + month * 100 + day : 0;
     }
 
     private GradesWeek() {}

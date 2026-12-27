@@ -15,17 +15,27 @@ import java.util.regex.Pattern;
 
 /** One group's published classes for a single semester, shared by all subject cards. */
 final class SubjectSchedule {
+    static final Pattern PRINTED_DATE = Pattern.compile("\\d{2}\\.\\d{2}\\.\\d{4}");
+    private static final Pattern COURSE_ID = Pattern.compile("[0-9]{1,10}");
+    private static final Pattern SPACES = Pattern.compile("\\s+");
+    private static final Pattern TYPE_SPACING = Pattern.compile("[.\\s]");
+    private static final Pattern CREDIT_SUFFIX = Pattern.compile("зач[её]т$");
     private static final Pattern TYPE = Pattern.compile(
             "(?iu)^((?:дифф?\\.?\\s*)?зач(?:[её]т)?(?:\\.|(?=\\s))|пр\\.\\s*з\\.|практ\\.|пр\\.|лаб\\.|лек\\.|сем\\."
-                    + "|конс\\.|экз\\.|пер\\.|инд\\.р\\.|ком\\.|асс\\.)\\s*");
+                    + "|конс\\.|экз\\.|пер\\.|инд\\.р\\.|ком\\.|асс\\."
+                    + "|(?:консультация|экзамен|пересдача|комиссия)(?=\\s))\\s*");
     private static final Pattern DISPLAY_TYPE = Pattern.compile(
             "(?iu)^(?:лекция|практика|лабораторная|(?:дифф?\\.?\\s*)?зач[ёе]т)\\s*•\\s*");
     private static final Pattern SECTION = Pattern.compile(
             "(?iu)^(?:\\(\\s*п/г\\s*[^)]*\\)|[12]\\s*(?:подгруппа\\s*)?•)\\s*");
     private final List<Lesson> lessons = new ArrayList<>();
 
+    List<Lesson> lessons() {
+        return Collections.unmodifiableList(lessons);
+    }
+
     static String title(String label) {
-        String text = label.replace('\u00a0', ' ').replaceAll("\\s+", " ").trim();
+        String text = SPACES.matcher(label.replace('\u00a0', ' ')).replaceAll(" ").trim();
         text = DISPLAY_TYPE.matcher(text).replaceFirst("");
         text = TYPE.matcher(text).replaceFirst("");
         return SECTION.matcher(text).replaceFirst("").trim();
@@ -55,7 +65,7 @@ final class SubjectSchedule {
         }
 
         void add(String label, String id) {
-            if (!id.matches("[0-9]{1,10}")) return;
+            if (!COURSE_ID.matcher(id).matches()) return;
             String name = key(title(label));
             String previous = courses.get(name);
             // Ambiguous names must wait for the full date and subgroup match.
@@ -83,12 +93,13 @@ final class SubjectSchedule {
 
     private void add(SemesterDates term, String date, String time, String label, String room, String id)
             throws IOException {
-        if (!date.matches("\\d{2}\\.\\d{2}\\.\\d{4}") || !id.matches("[0-9]{0,10}")) {
+        if (!PRINTED_DATE.matcher(date).matches() || (!id.isEmpty() && !COURSE_ID.matcher(id).matches())) {
             throw new IOException("Некорректная запись в расписании");
         }
         int day = Integer.parseInt(ScheduleDataHelper.sortableDate(date));
         int[] hours = ScheduleDataHelper.lessonTime(time);
-        if (day < term.start || day > term.end || SemesterDates.dayKey(SemesterDates.calendar(day)) != day || hours == null) {
+        if (day < term.start || day > term.end || hours == null
+                || !ScheduleDataHelper.validDate(day / 10000, day / 100 % 100, day % 100)) {
             throw new IOException("Дата или время не соответствуют периоду");
         }
         int start = hours[0];
@@ -193,23 +204,23 @@ final class SubjectSchedule {
             this.place = place;
             this.courseId = id;
             Matcher type = TYPE.matcher(label);
-            String code = type.find() ? type.group(1).toLowerCase(Locale.ROOT).replaceAll("[.\\s]", "")
-                    .replaceAll("зач[её]т$", "зач") : "";
+            String code = type.find() ? TYPE_SPACING.matcher(type.group(1).toLowerCase(Locale.ROOT)).replaceAll("") : "";
+            code = CREDIT_SUFFIX.matcher(code).replaceFirst("зач");
             switch (code) {
                 case "лек": kind = "Лекция"; break;
                 case "пр": case "прз": case "практ": kind = "Практика"; break;
                 case "лаб": kind = "Лабораторная"; break;
                 case "сем": kind = "Семинар"; break;
-                case "конс": kind = "Консультация"; break;
-                case "экз": kind = "Экзамен"; break;
+                case "конс": case "консультация": kind = "Консультация"; break;
+                case "экз": case "экзамен": kind = "Экзамен"; break;
                 case "зач": kind = "Зачёт"; break;
                 case "дифзач": case "диффзач": kind = "Дифф. зачёт"; break;
-                case "пер": kind = "Пересдача"; break;
-                case "ком": kind = "Комиссия"; break;
+                case "пер": case "пересдача": kind = "Пересдача"; break;
+                case "ком": case "комиссия": kind = "Комиссия"; break;
                 default: kind = "Занятие";
             }
-            regular = !code.endsWith("зач") && !code.equals("конс")
-                    && !code.equals("экз") && !code.equals("пер") && !code.equals("ком");
+            regular = !code.endsWith("зач") && !code.startsWith("конс")
+                    && !code.startsWith("экз") && !code.startsWith("пер") && !code.startsWith("ком");
         }
     }
 }

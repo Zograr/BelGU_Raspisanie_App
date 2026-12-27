@@ -39,6 +39,8 @@ public class PegasActivity extends Activity {
     private WebView web;
     private PegasViews ui;
     private PegasPage page;
+    private PegasTasks tasks;
+    private ScheduleTheme colors;
     private PegasAccountStore store;
     private String destination;
     private String retryTarget;
@@ -60,7 +62,7 @@ public class PegasActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        ScheduleTheme colors = ScheduleTheme.find(getIntent().getStringExtra(EXTRA_THEME));
+        colors = ScheduleTheme.find(getIntent().getStringExtra(EXTRA_THEME));
         destination = PegasLinks.start(getIntent().getStringExtra(EXTRA_URL));
         String title = getIntent().getStringExtra(EXTRA_SUBJECT);
         subject = title == null ? "" : title;
@@ -158,6 +160,7 @@ public class PegasActivity extends Activity {
 
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
             if (closed() || failed) return;
+            dismissTasks();
             if (!PegasLinks.isSite(url)) {
                 fail("Эта страница находится за пределами Пегаса.");
                 return;
@@ -217,6 +220,7 @@ public class PegasActivity extends Activity {
                 toSave = null;
                 page = null;
                 web = null;
+                dismissTasks();
                 ui.destroy();
                 view.destroy();
                 if (!isFinishing()) ui.error("Android закрыл страницу Пегаса. Открой её ещё раз.");
@@ -278,13 +282,15 @@ public class PegasActivity extends Activity {
             @Override public void onComplete(long id) {
                 if (id != navigation || !current(url)) return;
                 main.removeCallbacks(timeout);
-                ui.website(pageTitle(url));
+                ui.website(pageTitle(url), signedIn && !PegasLinks.isLogin(url));
             }
         });
     }
 
     private String pageTitle(String url) {
         if (PegasLinks.isLogin(url)) return "Вход на сайте";
+        if (PegasLinks.CALENDAR.equals(url)) return "Календарь";
+        if (PegasLinks.isTask(url)) return "Задание";
         if (url.startsWith(PegasLinks.COURSES)) return "Мои курсы";
         if (url.startsWith(PegasLinks.SEARCH)) return "Поиск курсов";
         if (url.startsWith(PegasLinks.COURSE) && !subject.isEmpty()) return subject;
@@ -404,6 +410,25 @@ public class PegasActivity extends Activity {
         if (page == null) recreate(); else navigate(PegasLinks.returnPage(retryTarget, destination));
     }
 
+    private void dismissTasks() {
+        if (tasks != null) {
+            tasks.dismiss();
+            tasks = null;
+        }
+    }
+
+    void showTasks() {
+        if (closed() || !signedIn || !web.isShown() || !current(web.getUrl()) || PegasLinks.isLogin(web.getUrl())) return;
+        if (tasks != null && tasks.isShowing()) return;
+        tasks = new PegasTasks(this, colors, web, page);
+        tasks.setOnDismissListener(dialog -> { if (tasks == dialog) tasks = null; });
+        tasks.show();
+    }
+
+    void openTask(String url) {
+        if (signedIn && (PegasLinks.CALENDAR.equals(url) || PegasLinks.isTask(url))) navigate(url);
+    }
+
     private void openSection(String link) {
         destination = link;
         subject = "";
@@ -456,6 +481,10 @@ public class PegasActivity extends Activity {
         if ((drawers & 2) != 0) {
             labels.add("Блоки страницы");
             actions.add(() -> toggleDrawer(2));
+        }
+        if (signedIn && web.isShown() && current(web.getUrl()) && !PegasLinks.isLogin(web.getUrl())) {
+            labels.add("Ближайшие задания");
+            actions.add(this::showTasks);
         }
         labels.add("Мои курсы");
         actions.add(() -> openSection(PegasLinks.COURSES));
@@ -624,6 +653,7 @@ public class PegasActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        dismissTasks();
         main.removeCallbacksAndMessages(null);
         cancelFileChoice();
         toSave = null;

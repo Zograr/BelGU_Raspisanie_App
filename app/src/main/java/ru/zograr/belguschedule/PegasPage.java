@@ -20,9 +20,11 @@ final class PegasPage {
     private final String css;
     private final String layout;
     final String prepareLogin;
+    private final String deadlines;
 
     PegasPage(Context context, ScheduleTheme palette) throws IOException {
         prepareLogin = asset(context, "pegas_login.js");
+        deadlines = asset(context, "pegas_deadlines.js");
         layout = "var layout=document.getElementById('belgu-app-layout');"
                 + "if(!layout){layout=document.createElement('style');layout.id='belgu-app-layout';"
                 + "layout.textContent=" + JSONObject.quote(asset(context, "pegas_layout.css")) + ";"
@@ -40,6 +42,21 @@ final class PegasPage {
                 + "--app-link:" + hex(palette.accentText) + ";"
                 + "--app-soft:" + hex(palette.accentSurface) + ";}\n"
                 + asset(context, "pegas.css");
+    }
+
+    String requestDeadlines(int id) {
+        return "(function(){if(location.origin!=='" + PegasLinks.ORIGIN + "'||!document.body"
+                + "||document.body.classList.contains('notloggedin')||document.body.classList.contains('guestuser'))return false;"
+                + deadlines
+                + "var task={id:" + id + "};document.__belguTasks=task;"
+                + "belguReadDeadlines(Math.floor(Date.now()/1000),function(items){"
+                + "if(document.__belguTasks===task)task.result=items;});return true;})()";
+    }
+
+    static String readDeadlines(int id) {
+        return "(function(){if(location.origin!=='" + PegasLinks.ORIGIN + "')return null;"
+                + "var t=document.__belguTasks;if(!t||t.id!==" + id + ")return null;"
+                + "if(t.result===undefined)return false;delete document.__belguTasks;return t.result;})()";
     }
 
     private static String asset(Context context, String file) throws IOException {

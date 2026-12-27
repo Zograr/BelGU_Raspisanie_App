@@ -33,6 +33,7 @@ final class PegasViews {
     private final FrameLayout body;
     private final ProgressBar progress;
     private final TextView heading;
+    private final ImageButton tasks;
     private WebView web;
     private ScrollView overlay;
     private EditText login, password;
@@ -61,6 +62,9 @@ final class PegasViews {
         titles.addView(heading);
         titles.addView(label("pegas.bsuedu.ru", 11, 0xefffffff, false));
         bar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        tasks = headerButton(R.drawable.ic_calendar, "Ближайшие задания", activity::showTasks);
+        tasks.setVisibility(View.GONE);
+        bar.addView(tasks, square());
         bar.addView(headerButton(R.drawable.ic_more, "Меню Пегаса", activity::menu), square());
         root.addView(bar);
         progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
@@ -92,6 +96,7 @@ final class PegasViews {
     }
 
     void beginNavigation() {
+        tasks.setVisibility(View.GONE);
         if (web != null) {
             web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             web.setVisibility(View.INVISIBLE);
@@ -134,7 +139,8 @@ final class PegasViews {
         message = null;
     }
 
-    void website(String title) {
+    void website(String title, boolean signedIn) {
+        tasks.setVisibility(signedIn ? View.VISIBLE : View.GONE);
         removeOverlay();
         heading.setText(title.isEmpty() ? "Пегас" : title);
         web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
