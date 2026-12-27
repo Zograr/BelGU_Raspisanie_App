@@ -1,18 +1,15 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Give taps shorter than one frame an immediate response, then ease into a hold. -->
     <item android:state_pressed="true" android:state_enabled="true">
-        <set>
-            <objectAnimator android:propertyName="scaleX" android:valueTo="0.97"
-                android:valueType="floatType" android:duration="90" />
-            <objectAnimator android:propertyName="scaleY" android:valueTo="0.97"
-                android:valueType="floatType" android:duration="90" />
-        </set>
+        <objectAnimator android:duration="70" android:interpolator="@android:interpolator/decelerate_quad">
+            <propertyValuesHolder android:propertyName="scaleX" android:valueFrom="0.9775" android:valueTo="0.955" android:valueType="floatType" />
+            <propertyValuesHolder android:propertyName="scaleY" android:valueFrom="0.9775" android:valueTo="0.955" android:valueType="floatType" />
+        </objectAnimator>
     </item>
     <item>
-        <set>
-            <objectAnimator android:propertyName="scaleX" android:valueTo="1"
-                android:valueType="floatType" android:duration="140" />
-            <objectAnimator android:propertyName="scaleY" android:valueTo="1"
-                android:valueType="floatType" android:duration="140" />
-        </set>
+        <objectAnimator android:duration="180" android:interpolator="@android:interpolator/decelerate_cubic">
+            <propertyValuesHolder android:propertyName="scaleX" android:valueTo="1" android:valueType="floatType" />
+            <propertyValuesHolder android:propertyName="scaleY" android:valueTo="1" android:valueType="floatType" />
+        </objectAnimator>
     </item>
 </selector>

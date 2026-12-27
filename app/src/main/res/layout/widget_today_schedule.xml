@@ -42,19 +42,17 @@
             android:textSize="11sp"
             android:textStyle="bold" />
 
-        <TextView
-            style="@style/WidgetLine"
+        <ImageView
             android:id="@+id/widget_refresh"
             android:layout_width="32dp"
             android:layout_height="28dp"
             android:layout_marginStart="6dp"
             android:background="@drawable/widget_badge"
-            android:gravity="center"
             android:contentDescription="@string/widget_action_refresh"
-            android:text="@string/widget_refresh_icon"
-            android:textColor="#FFFFFF"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            android:padding="5dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/widget_refresh"
+            android:stateListAnimator="@animator/press_icon" />
     </LinearLayout>
 
     <LinearLayout

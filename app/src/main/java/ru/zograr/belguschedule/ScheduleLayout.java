@@ -21,11 +21,11 @@ final class ScheduleLayout {
     }
 
     String group(String number) {
-        return (shortFilters ? number : "Группа " + number) + "\u00a0▾";
+        return shortFilters ? number : "Группа " + number;
     }
 
     String subgroup(String label) {
-        return (shortFilters ? label.replace(" подгруппа", " подгр.") : label) + "\u00a0▾";
+        return shortFilters ? label.replace(" подгруппа", " подгр.") : label;
     }
 
     String week(String period) {

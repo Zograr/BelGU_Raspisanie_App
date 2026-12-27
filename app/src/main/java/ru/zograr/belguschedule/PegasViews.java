@@ -18,6 +18,7 @@ import android.webkit.WebView;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -25,12 +26,13 @@ import android.widget.TextView;
 
 /** Native controls use exactly the same palette as the schedule and subject card. */
 final class PegasViews {
+    static final String BROWSER = "Открыть в\u00a0браузере";
+
     private final PegasActivity activity;
     private final ScheduleTheme colors;
     private final FrameLayout body;
     private final ProgressBar progress;
     private final TextView heading;
-    private final TextView menu;
     private WebView web;
     private ScrollView overlay;
     private EditText login, password;
@@ -50,7 +52,7 @@ final class PegasViews {
         GradientDrawable gradient = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{colors.headerStart, colors.headerEnd});
         bar.setBackground(gradient);
-        bar.addView(headerButton("‹", "Назад", activity::onBackPressed), square());
+        bar.addView(headerButton(R.drawable.ic_back, "Назад", activity::onBackPressed), square());
         LinearLayout titles = column();
         titles.setPadding(dp(12), 0, dp(8), 0);
         heading = label("Пегас", 18, Color.WHITE, true);
@@ -59,9 +61,7 @@ final class PegasViews {
         titles.addView(heading);
         titles.addView(label("pegas.bsuedu.ru", 11, 0xefffffff, false));
         bar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
-        menu = headerButton("•••", "Меню Пегаса", activity::menu);
-        menu.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15);
-        bar.addView(menu, square());
+        bar.addView(headerButton(R.drawable.ic_more, "Меню Пегаса", activity::menu), square());
         root.addView(bar);
         progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
         progress.setProgressTintList(ColorStateList.valueOf(colors.accentText));
@@ -148,6 +148,7 @@ final class PegasViews {
         TextView text = label(title, 17, colors.text, true);
         text.setGravity(Gravity.CENTER);
         text.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        UiIcons.loadingLabel(text);
         box.addView(text);
         progress(-1);
     }
@@ -157,8 +158,11 @@ final class PegasViews {
         LinearLayout box = cover();
         box.addView(label("Не удалось открыть страницу", 21, colors.text, true));
         box.addView(label(description, 15, colors.muted, false), spaced(9));
-        box.addView(button("Повторить", true, activity::retry), spaced(20));
-        box.addView(button("Открыть в\u00a0браузере\u00a0↗", false, activity::browser), spaced(8));
+        TextView retry = button("Повторить", true, activity::retry);
+        UiIcons.end(retry, R.drawable.ic_refresh, 18);
+        box.addView(retry, spaced(20));
+        UiIcons.appear(box);
+        box.addView(button(BROWSER, false, activity::browser), spaced(8));
         progress(100);
     }
 
@@ -169,6 +173,7 @@ final class PegasViews {
     void login(String subject, boolean saved, String error) {
         heading.setText("Пегас");
         LinearLayout box = cover();
+        UiIcons.appear(box);
         savedLogin = saved;
         box.addView(label("Вход в Пегас", 22, colors.text, true));
         String context = subject.isEmpty() ? "Войди с учётной записью БелГУ, чтобы открыть свои курсы."
@@ -192,6 +197,7 @@ final class PegasViews {
             show.setMinHeight(dp(48));
             show.setPadding(dp(6), 0, dp(2), 0);
             show.setFocusable(true);
+            UiIcons.press(show);
             show.setOnClickListener(v -> {
                 int position = password.getSelectionStart();
                 boolean hidden = password.getTransformationMethod() != null;
@@ -210,6 +216,7 @@ final class PegasViews {
             remember.setMinHeight(dp(48));
             remember.setSaveEnabled(false);
             remember.setButtonTintList(ColorStateList.valueOf(colors.accentText));
+            UiIcons.press(remember);
             box.addView(remember, spaced(7));
             TextView hint = label("После успешного входа приложение зашифрует логин и пароль и сохранит их на телефоне.",
                     13, colors.muted, false);
@@ -232,7 +239,9 @@ final class PegasViews {
         if (saved) {
             box.addView(button("Сменить аккаунт", false, activity::forgetDialog), spaced(9));
         } else {
-            box.addView(link("Восстановить пароль\u00a0↗", activity::recover), spaced(4));
+            TextView recover = link("Восстановить пароль", activity::recover);
+            UiIcons.end(recover, R.drawable.ic_external, 16);
+            box.addView(recover, spaced(4));
         }
         box.addView(link("Войти через форму сайта", activity::manualLogin));
         progress(100);
@@ -278,10 +287,12 @@ final class PegasViews {
         popup = dialog;
         for (int i = 0; i < labels.length; i++) {
             final Runnable action = actions[i];
-            box.addView(button(labels[i], i == 0, () -> {
+            TextView choice = button(labels[i], i == 0, () -> {
                 dialog.dismiss();
                 action.run();
-            }), spaced(i == 0 ? 16 : 8));
+            });
+            box.addView(choice, spaced(i == 0 ? 16 : 8));
+            UiIcons.appear(choice, Math.min(i, 5) * 18);
         }
         dialog.getWindow().setBackgroundDrawable(shape(colors.surface, colors.border, 23));
         dialog.getWindow().setWindowAnimations(R.style.AppDialogMotion);
@@ -321,6 +332,7 @@ final class PegasViews {
         text.setTextSize(15);
         int fill = primary ? colors.primary : colors.surface;
         text.setTextColor(primary ? Color.WHITE : colors.accentText);
+        if (BROWSER.equals(title)) UiIcons.end(text, R.drawable.ic_external, 17);
         text.setBackground(new RippleDrawable(ColorStateList.valueOf(0x28888888),
                 shape(fill, primary ? fill : colors.border, 16), null));
         return text;
@@ -332,14 +344,13 @@ final class PegasViews {
         view.setMinHeight(dp(48));
         view.setFocusable(true);
         view.setOnClickListener(v -> click.run());
+        UiIcons.press(view);
         return view;
     }
 
-    private TextView headerButton(String title, String description, Runnable click) {
-        TextView button = link(title, click);
-        button.setContentDescription(description);
-        button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 29);
-        button.setTextColor(Color.WHITE);
+    private ImageButton headerButton(int icon, String description, Runnable click) {
+        ImageButton button = UiIcons.button(activity, icon, Color.WHITE, description);
+        button.setOnClickListener(v -> click.run());
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x38ffffff),
                 shape(0x24ffffff, 0x52ffffff, 25), null));
         return button;

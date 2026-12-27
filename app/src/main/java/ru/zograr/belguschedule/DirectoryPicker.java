@@ -12,7 +12,6 @@ import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextWatcher;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,6 +21,7 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ImageButton;
 import android.widget.ListView;
 import android.widget.TextView;
 
@@ -65,8 +65,7 @@ final class DirectoryPicker extends Dialog {
         LinearLayout bar = new LinearLayout(context);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         body.addView(bar, new LinearLayout.LayoutParams(-1, -2));
-        TextView close = icon("‹", "Закрыть", colors.text);
-        close.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 30);
+        ImageButton close = icon(R.drawable.ic_back, "Закрыть", colors.text);
         close.setOnClickListener(v -> dismiss());
         bar.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
         if (!shortScreen) {
@@ -93,6 +92,7 @@ final class DirectoryPicker extends Dialog {
         search.setHint(kind.hint);
         search.setTextColor(colors.text);
         search.setHintTextColor(colors.muted);
+        UiIcons.search(search);
         search.setTextSize(15);
         search.setMinHeight(dp(48));
         search.setPadding(dp(12), dp(6), dp(4), dp(6));
@@ -102,7 +102,7 @@ final class DirectoryPicker extends Dialog {
         search.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         search.setFilters(new InputFilter[]{new InputFilter.LengthFilter(120)});
         field.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView clear = icon("×", "Очистить поиск", colors.muted);
+        ImageButton clear = icon(R.drawable.ic_close, "Очистить поиск", colors.muted);
         clear.setOnClickListener(v -> search.setText(""));
         field.addView(clear, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
@@ -138,11 +138,13 @@ final class DirectoryPicker extends Dialog {
                     row.setPadding(dp(10), dp(10), dp(10), dp(10));
                     row.setMinHeight(dp(48));
                     row.setTextSize(15);
+                    UiIcons.press(row);
                 }
                 boolean selected = visible[position] == checked;
-                row.setText(selected ? "✓  " + getItem(position) : getItem(position));
+                row.setText(getItem(position));
                 row.setContentDescription(selected ? "Выбрано. " + getItem(position) : null);
                 row.setTextColor(selected ? colors.accentText : colors.text);
+                UiIcons.end(row, selected ? R.drawable.ic_check : 0, 20);
                 row.setBackgroundColor(selected ? colors.accentSurface : Color.TRANSPARENT);
                 row.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
                 return row;
@@ -157,7 +159,12 @@ final class DirectoryPicker extends Dialog {
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
-                clear.setVisibility(value.length() == 0 ? View.GONE : View.VISIBLE);
+                if (value.length() == 0) {
+                    clear.setVisibility(View.GONE);
+                } else if (clear.getVisibility() != View.VISIBLE) {
+                    clear.setVisibility(View.VISIBLE);
+                    UiIcons.appear(clear);
+                }
                 rows.visible = choices.filter(value.toString());
                 rows.notifyDataSetChanged();
                 list.setSelection(0);
@@ -188,14 +195,8 @@ final class DirectoryPicker extends Dialog {
         return state;
     }
 
-    private TextView icon(String symbol, String label, int color) {
-        TextView view = new TextView(getContext());
-        view.setText(symbol);
-        view.setContentDescription(label);
-        view.setTextColor(color);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 25);
-        view.setGravity(Gravity.CENTER);
-        view.setFocusable(true);
+    private ImageButton icon(int icon, String label, int color) {
+        ImageButton view = UiIcons.button(getContext(), icon, color, label);
         view.setBackgroundResource(android.R.drawable.list_selector_background);
         return view;
     }

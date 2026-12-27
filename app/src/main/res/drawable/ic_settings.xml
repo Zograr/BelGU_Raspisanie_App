@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.85"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M10.45,2.4 Q10.6,2 11.1,2 H12.9 Q13.4,2 13.55,2.4 L14.2,4.55 Q15.05,4.8 15.85,5.25 L17.85,4.35 Q18.3,4.15 18.65,4.5 L19.5,5.35 Q19.85,5.7 19.65,6.15 L18.75,8.15 Q19.2,8.95 19.45,9.8 L21.6,10.45 Q22,10.6 22,11.1 V12.9 Q22,13.4 21.6,13.55 L19.45,14.2 Q19.2,15.05 18.75,15.85 L19.65,17.85 Q19.85,18.3 19.5,18.65 L18.65,19.5 Q18.3,19.85 17.85,19.65 L15.85,18.75 Q15.05,19.2 14.2,19.45 L13.55,21.6 Q13.4,22 12.9,22 H11.1 Q10.6,22 10.45,21.6 L9.8,19.45 Q8.95,19.2 8.15,18.75 L6.15,19.65 Q5.7,19.85 5.35,19.5 L4.5,18.65 Q4.15,18.3 4.35,17.85 L5.25,15.85 Q4.8,15.05 4.55,14.2 L2.4,13.55 Q2,13.4 2,12.9 V11.1 Q2,10.6 2.4,10.45 L4.55,9.8 Q4.8,8.95 5.25,8.15 L4.35,6.15 Q4.15,5.7 4.5,5.35 L5.35,4.5 Q5.7,4.15 6.15,4.35 L8.15,5.25 Q8.95,4.8 9.8,4.55 Z M15.3,12 A3.3,3.3 0,1 1,8.7 12 A3.3,3.3 0,1 1,15.3 12 Z" />
+</vector>

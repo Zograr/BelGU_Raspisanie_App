@@ -7,8 +7,8 @@ import static org.junit.Assert.*;
 public class ScheduleLayoutTest {
     @Test public void regularPhoneKeepsCompactRowsAndFullLabels() {
         ScheduleLayout screen = new ScheduleLayout(400, 890, 1f);
-        assertEquals("Группа 90002595\u00a0▾", screen.group("90002595"));
-        assertEquals("2 подгруппа\u00a0▾", screen.subgroup("2 подгруппа"));
+        assertEquals("Группа 90002595", screen.group("90002595"));
+        assertEquals("2 подгруппа", screen.subgroup("2 подгруппа"));
         assertFalse(screen.stackLesson);
         assertFalse(screen.splitTabs);
         assertFalse(screen.scrollHeader);
@@ -17,9 +17,9 @@ public class ScheduleLayoutTest {
 
     @Test public void enlargedTypeKeepsGroupNumberAndMakesRoomForLongNames() {
         ScheduleLayout screen = new ScheduleLayout(320, 660, 1.35f);
-        assertEquals("90002595\u00a0▾", screen.group("90002595"));
-        assertEquals("2 подгр.\u00a0▾", screen.subgroup("2 подгруппа"));
-        assertEquals("Все\u00a0▾", screen.subgroup("Все"));
+        assertEquals("90002595", screen.group("90002595"));
+        assertEquals("2 подгр.", screen.subgroup("2 подгруппа"));
+        assertEquals("Все", screen.subgroup("Все"));
         assertTrue(screen.hideRepeatedTitle);
         assertTrue(screen.splitTabs);
         assertTrue(screen.singleColumn);

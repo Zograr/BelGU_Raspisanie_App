@@ -137,7 +137,7 @@ public class PegasActivity extends Activity {
         web.setDownloadListener((url, agent, disposition, type, length) -> {
             if (!PegasLinks.isSite(url)) return;
             ui.choices("Скачать материал", "Файл откроется в браузере. Там может потребоваться отдельный вход.",
-                    new String[]{"Открыть в\u00a0браузере\u00a0↗", "Отмена"}, new Runnable[]{
+                    new String[]{PegasViews.BROWSER, "Отмена"}, new Runnable[]{
                             () -> openExternal(url), () -> {}});
         });
     }
@@ -469,7 +469,7 @@ public class PegasActivity extends Activity {
                 if (current(web.getUrl())) web.evaluateJavascript(page.decorate(themed), null);
             });
         }
-        labels.add("Открыть в\u00a0браузере\u00a0↗");
+        labels.add(PegasViews.BROWSER);
         actions.add(this::browser);
         if (saved || signedIn || submitted) {
             labels.add(saved ? "Выйти и забыть данные" : "Выйти из Пегаса");
@@ -542,7 +542,7 @@ public class PegasActivity extends Activity {
         URI target = PegasLinks.https(url);
         if (gesture && target != null) {
             ui.choices("Перейти на другой сайт?", target.getHost(),
-                    new String[]{"Открыть в\u00a0браузере\u00a0↗", "Отмена"},
+                    new String[]{PegasViews.BROWSER, "Отмена"},
                     new Runnable[]{() -> openExternal(url), () -> {}});
         } else {
             toast("Эта ссылка не открывается внутри Пегаса.");

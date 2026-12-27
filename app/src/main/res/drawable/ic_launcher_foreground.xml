@@ -3,42 +3,37 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
+    <!-- A two-ring calendar with a separate confirmation stamp. -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M27,18h54v72h-54z" />
-
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M38,31 H67 Q76,31 76,40 V67 Q76,76 67,76 H38 Q29,76 29,67 V40 Q29,31 38,31 Z" />
     <path
-        android:fillColor="#2EA45F"
-        android:pathData="M27,18h54v17h-54z" />
-
+        android:fillColor="#68E6AD"
+        android:pathData="M38,31 H67 Q76,31 76,40 V46 H29 V40 Q29,31 38,31 Z" />
     <path
-        android:fillColor="#DFF6E7"
-        android:pathData="M35,43h38v5h-38z" />
-
+        android:strokeColor="#095348"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:pathData="M41,31 V36 M64,31 V36" />
     <path
-        android:fillColor="#B7E8C7"
-        android:pathData="M35,54h28v5h-28z" />
-
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:pathData="M41,28 V36 M64,28 V36" />
     <path
-        android:fillColor="#B7E8C7"
-        android:pathData="M35,65h22v5h-22z" />
-
+        android:strokeColor="#0C8267"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:pathData="M38,54 H40 M48,54 H60 M38,64 H40 M48,64 H50" />
     <path
-        android:fillColor="#2EA45F"
-        android:pathData="M61,59h24v24h-24z" />
-
+        android:fillColor="#075447"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3"
+        android:pathData="M80.5,68 A12.5,12.5 0,1 1,55.5 68 A12.5,12.5 0,1 1,80.5 68 Z" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M66,72l5,5l10,-13l4,3l-13,16l-9,-9z" />
-
-    <path
-        android:fillColor="#0F1F18"
-        android:fillAlpha="0.18"
-        android:pathData="M27,35h54v4h-54z" />
-
-    <path
-        android:fillColor="#FFFFFF"
-        android:fillAlpha="0.88"
-        android:pathData="M37,24h6v6h-6zM50,24h6v6h-6zM63,24h6v6h-6z" />
+        android:strokeColor="#89F4BF"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M62.3,68.1 L66.4,72.2 L73.9,64" />
 </vector>

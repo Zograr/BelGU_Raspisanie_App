@@ -55,6 +55,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -805,7 +806,7 @@ public class MainActivity extends Activity {
     private TextView gradesSelectedSemesterView;
     private TextView gradesSelectedWeekView;
     private TextView gradesSelectionStatusView;
-    private TextView gradesSelectionMarker;
+    private ImageView gradesSelectionMarker;
     private JSONArray gradesWeekOptions = new JSONArray();
     private String selectedGradesSemesterValue = "";
     private int gradesSelectionVersion;
@@ -824,12 +825,10 @@ public class MainActivity extends Activity {
     private TextView dateView;
     private TextView summaryView;
     private ProgressBar progressBar;
-    private TextView refreshButton;
-    private Button subgroupMenuButton;
-    private Button dayMenuButton;
+    private ImageButton refreshButton;
+    private ImageButton auditoriumRefresh;
     private Button updateButton;
-    private TextView themeToggleButton;
-    private TextView settingsButton;
+    private ImageButton settingsButton;
     private final ExecutorService groupLoader = Executors.newFixedThreadPool(2);
     private final Handler groupCallbacks = new Handler(Looper.getMainLooper());
     private Future<?> groupTask;
@@ -849,8 +848,8 @@ public class MainActivity extends Activity {
     private TextView weekModeTab;
     private TextView gradesTab;
     private TextView pegasTab;
-    private TextView previousGroupWeek;
-    private TextView nextGroupWeek;
+    private ImageButton previousGroupWeek;
+    private ImageButton nextGroupWeek;
     private final Runnable scheduleClock = new Runnable() {
         @Override
         public void run() {
@@ -867,11 +866,10 @@ public class MainActivity extends Activity {
     private long updateDownloadId = -1L;
     private AlertDialog updateProgressDialog;
     private LinearLayout updateProgressContent;
-    private TextView updateProgressIcon;
+    private ImageView updateProgressIcon;
     private TextView updateProgressTitle;
     private TextView updateProgressDetails;
     private ProgressBar updateProgressBar;
-    private Uri downloadedUpdateUri;
     private UpdateState updates = new UpdateState();
     private final Runnable updateObserver = this::observeUpdate;
     private AlertDialog updateCheckingDialog;
@@ -1243,16 +1241,9 @@ public class MainActivity extends Activity {
         subgroupParams.setMarginStart(dp(8));
         headerTop.addView(subgroupPill, subgroupParams);
 
-        settingsButton = new TextView(this);
-        settingsButton.setGravity(Gravity.CENTER);
-        settingsButton.setText("⚙");
-        settingsButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 22);
-        settingsButton.setTypeface(Typeface.DEFAULT_BOLD);
-        settingsButton.setTextColor(Color.WHITE);
-        settingsButton.setContentDescription("Настройки");
+        settingsButton = UiIcons.button(this, R.drawable.ic_settings, Color.WHITE, "Настройки");
         styleHeaderControl(settingsButton);
         settingsButton.setOnClickListener(v -> showSettingsPanel());
-        addPressAnimation(settingsButton);
         LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(dp(44), dp(44));
         settingsParams.setMarginStart(dp(8));
         headerTop.addView(settingsButton, settingsParams);
@@ -1288,8 +1279,12 @@ public class MainActivity extends Activity {
         site.setPadding(dp(8), dp(3), dp(8), dp(3));
         site.setMinWidth(dp(48));
 
-        refreshButton = addHeaderAction(headingActions, "↻", "Обновить расписание", dp(44), this::refreshSchedule);
-        refreshButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 22);
+        refreshButton = UiIcons.button(this, R.drawable.ic_refresh, Color.WHITE, "Обновить расписание");
+        refreshButton.setBackground(pressSurface(Color.TRANSPARENT, Color.TRANSPARENT, Color.WHITE));
+        refreshButton.setOnClickListener(v -> refreshSchedule());
+        LinearLayout.LayoutParams refreshParams = new LinearLayout.LayoutParams(dp(44), dp(44));
+        refreshParams.setMarginStart(dp(6));
+        headingActions.addView(refreshButton, refreshParams);
 
         LinearLayout scheduleTabs = new LinearLayout(this);
         scheduleTabs.setGravity(Gravity.CENTER_VERTICAL);
@@ -1311,21 +1306,23 @@ public class MainActivity extends Activity {
         dateRow.setGravity(Gravity.CENTER_VERTICAL);
         dateRow.setPadding(dp(12), dp(4), dp(12), 0);
         root.addView(dateRow, new LinearLayout.LayoutParams(-1, -2));
-        previousGroupWeek = addWeekArrow(dateRow, "‹", "Предыдущая неделя группы", () -> stepGroupWeek(-1));
+        previousGroupWeek = addWeekArrow(dateRow, R.drawable.ic_chevron_left, "Предыдущая неделя группы", () -> stepGroupWeek(-1));
 
         dateView = new TextView(this);
         dateView.setTextSize(15);
         dateView.setTypeface(Typeface.DEFAULT_BOLD);
         dateView.setMinHeight(dp(34));
         dateView.setPadding(dp(7), dp(4), dp(7), dp(4));
+        UiIcons.press(dateView);
         dateView.setOnClickListener(v -> {
             selectedGroupMonday = null;
             reloadScheduleWindow();
+            animateScheduleCards(0);
         });
         LinearLayout.LayoutParams dateParams = new LinearLayout.LayoutParams(0, -2, 1);
         dateParams.setMargins(dp(4), 0, dp(4), 0);
         dateRow.addView(dateView, dateParams);
-        nextGroupWeek = addWeekArrow(dateRow, "›", "Следующая неделя группы", () -> stepGroupWeek(1));
+        nextGroupWeek = addWeekArrow(dateRow, R.drawable.ic_chevron_right, "Следующая неделя группы", () -> stepGroupWeek(1));
 
         LinearLayout statusLine = new LinearLayout(this);
         statusLine.setGravity(Gravity.CENTER_VERTICAL);
@@ -1401,9 +1398,10 @@ public class MainActivity extends Activity {
         filter.setMinHeight(dp(36));
         filter.setPadding(dp(8), dp(4), dp(8), dp(4));
         filter.setTextColor(Color.WHITE);
+        UiIcons.end(filter, R.drawable.ic_chevron_down, 14);
         styleHeaderControl(filter);
         filter.setOnClickListener(v -> action.run());
-        addPressAnimation(filter);
+        UiIcons.press(filter);
         return filter;
     }
 
@@ -1422,7 +1420,7 @@ public class MainActivity extends Activity {
         button.setFocusable(true);
         button.setBackground(pressSurface(Color.TRANSPARENT, Color.TRANSPARENT, Color.WHITE));
         button.setOnClickListener(v -> action.run());
-        addPressAnimation(button);
+        UiIcons.press(button);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !label.equals(description)) button.setTooltipText(description);
         button.setMinHeight(dp(44));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1449,9 +1447,9 @@ public class MainActivity extends Activity {
         tab.setOnClickListener(view -> {
             boolean showMotion = !tab.isSelected() && (tab == todayModeTab || tab == weekModeTab) && listLayout != null;
             action.run();
-            if (showMotion) animateScheduleCards();
+            if (showMotion) animateScheduleCards(tab == weekModeTab ? 1 : -1);
         });
-        addPressAnimation(tab);
+        UiIcons.press(tab);
         return tab;
     }
 
@@ -1484,26 +1482,23 @@ public class MainActivity extends Activity {
         updateGroupWeekNavigation(Calendar.getInstance());
     }
 
-    private TextView addWeekArrow(LinearLayout row, String glyph, String description, Runnable action) {
-        TextView button = new TextView(this);
-        button.setText(glyph);
-        button.setContentDescription(description);
-        button.setFocusable(true);
-        button.setTypeface(Typeface.DEFAULT_BOLD);
-        button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 25);
-        button.setGravity(Gravity.CENTER);
-        row.addView(button, new LinearLayout.LayoutParams(dp(44), dp(44)));
+    private ImageButton addWeekArrow(LinearLayout row, int icon, String description, Runnable action) {
+        ImageButton button = UiIcons.button(this, icon, greenDark, description);
         button.setOnClickListener(v -> action.run());
-        addPressAnimation(button);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) button.setTooltipText(description);
+        row.addView(button, new LinearLayout.LayoutParams(dp(44), dp(44)));
         return button;
+    }
+
+    private void styleWeekArrow(ImageButton arrow) {
+        arrow.setColorFilter(greenDark);
+        arrow.setBackground(pressSurface(Color.TRANSPARENT, Color.TRANSPARENT, greenDark));
     }
 
     private void updateGroupWeekNavigation(Calendar date) {
         previousGroupWeek.setVisibility(showWholeWeek ? View.VISIBLE : View.GONE);
         nextGroupWeek.setVisibility(showWholeWeek ? View.VISIBLE : View.GONE);
-        styleScheduleTab(previousGroupWeek, false);
-        styleScheduleTab(nextGroupWeek, false);
+        styleWeekArrow(previousGroupWeek);
+        styleWeekArrow(nextGroupWeek);
 
         String week = groupDisplayedWeek.isEmpty() ? resolvedGroupWeek(date) : groupDisplayedWeek;
         boolean canReturn = showWholeWeek && selectedGroupMonday != null;
@@ -1517,8 +1512,9 @@ public class MainActivity extends Activity {
         if (!showWholeWeek && showRange && layout.hideRepeatedTitle) {
             displayPeriod = "Следующая неделя\n" + displayPeriod;
         }
-        dateView.setText(canReturn ? displayPeriod + "\u00a0↺" : displayPeriod);
+        dateView.setText(displayPeriod);
         dateView.setTextColor(canReturn ? greenDark : textMain);
+        UiIcons.end(dateView, canReturn ? R.drawable.ic_reset_week : 0, 18);
         dateView.setBackground(canReturn ? pressSurface(greenSoft, border, greenDark) : null);
         dateView.setClickable(canReturn);
         dateView.setFocusable(canReturn);
@@ -1537,7 +1533,7 @@ public class MainActivity extends Activity {
         monday.add(Calendar.DATE, direction * 7);
         selectedGroupMonday = ScheduleDataHelper.weekKey(monday, false).equals(automaticWeek) ? null : monday;
         reloadScheduleWindow();
-        animateScheduleCards();
+        animateScheduleCards(direction);
     }
 
     private void styleScheduleTab(TextView tab, boolean selected) {
@@ -1547,11 +1543,17 @@ public class MainActivity extends Activity {
                 selected ? Color.WHITE : greenDark));
     }
 
-    private void animateScheduleCards() {
-        listLayout.animate().cancel();
-        listLayout.setAlpha(0.76f);
-        listLayout.setTranslationY(dp(8));
-        listLayout.animate().alpha(1f).translationY(0f).withLayer()
+    private void animateScheduleCards(int direction) {
+        slideSchedule(listLayout, direction, 16);
+        slideSchedule(dateView, direction, 9);
+    }
+
+    private void slideSchedule(View view, int direction, int distance) {
+        view.animate().cancel();
+        view.setTranslationX(direction * dp(distance));
+        view.setTranslationY(direction == 0 ? dp(6) : 0f);
+        view.setAlpha(.76f);
+        view.animate().translationX(0).translationY(0).alpha(1).withLayer()
                 .setInterpolator(new DecelerateInterpolator()).setDuration(220).start();
     }
 
@@ -1615,6 +1617,10 @@ public class MainActivity extends Activity {
         if (window != null) window.setSoftInputMode(fromLesson
                 ? android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                 : android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        if (!fromLesson && !settingsOpen) {
+            UiIcons.expanded(groupPill, true);
+            dialog.setOnDismissListener(ignored -> UiIcons.expanded(groupPill, false));
+        }
         dialog.show();
         tintAlertButtons(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> submit.run());
@@ -1721,22 +1727,19 @@ public class MainActivity extends Activity {
         for (int choice : new int[]{AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE,
                 AlertDialog.BUTTON_NEUTRAL}) {
             Button button = dialog.getButton(choice);
-            if (button != null) button.setTextColor(greenDark);
+            if (button != null) {
+                button.setTextColor(greenDark);
+                UiIcons.press(button);
+            }
         }
     }
 
-    private LinearLayout dialogContent(String title, String symbol) {
+    private LinearLayout dialogContent(String title, int icon) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(19), dp(20), dp(17));
 
-        TextView mark = new TextView(this);
-        mark.setText(symbol);
-        mark.setTextColor(greenDark);
-        mark.setTextSize(21);
-        mark.setTypeface(Typeface.DEFAULT_BOLD);
-        mark.setGravity(Gravity.CENTER);
-        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ImageView mark = UiIcons.decoration(this, icon, greenDark);
         mark.setBackground(pillBackground(greenSoft, border));
         box.addView(mark, new LinearLayout.LayoutParams(dp(42), dp(42)));
 
@@ -1771,12 +1774,12 @@ public class MainActivity extends Activity {
         button.setBackground(pressSurface(primary ? green : cardSurface, primary ? green : border, foreground));
         button.setFocusable(true);
         if (action != null) button.setOnClickListener(view -> action.run());
-        addPressAnimation(button);
+        UiIcons.press(button);
         return button;
     }
 
     private void showDirectoryDialog() {
-        LinearLayout content = dialogContent("Справочники", "≡");
+        LinearLayout content = dialogContent("Справочники", R.drawable.ic_directory);
         AlertDialog dialog = createContentDialog(content);
         addDirectoryChoice(content, "Преподаватели", "Поиск по имени и кафедре", () -> {
             dialog.dismiss();
@@ -1804,10 +1807,12 @@ public class MainActivity extends Activity {
         choice.setBackground(pressSurface(cardSurface, border, greenDark));
         choice.setFocusable(true);
         choice.setOnClickListener(view -> action.run());
-        addPressAnimation(choice);
+        UiIcons.press(choice);
         TextView title = new TextView(this);
-        title.setText(label + "  ›");
+        title.setText(label);
         title.setTextColor(textMain);
+        title.setDuplicateParentStateEnabled(true);
+        UiIcons.end(title, R.drawable.ic_chevron_right, 18);
         title.setTextSize(16);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         choice.addView(title);
@@ -1857,14 +1862,7 @@ public class MainActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
-        TextView close = new TextView(this);
-        close.setText("×");
-        close.setContentDescription("Закрыть настройки");
-        close.setTextColor(textMain);
-        close.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 26);
-        close.setGravity(Gravity.CENTER);
-        close.setTypeface(Typeface.DEFAULT_BOLD);
-        close.setBackground(pillBackground(greenSoft, border));
+        ImageButton close = panelButton(R.drawable.ic_close, "Закрыть настройки");
         close.setOnClickListener(v -> hideSettingsPanel());
         top.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
@@ -1954,13 +1952,14 @@ public class MainActivity extends Activity {
         action.setBackground(pressSurface(Color.TRANSPARENT, Color.TRANSPARENT, greenDark));
         action.setFocusable(true);
         action.setOnClickListener(v -> open.run());
-        addPressAnimation(action);
+        UiIcons.press(action);
         return action;
     }
 
-    private void addPressAnimation(View view) {
-        view.setStateListAnimator(android.animation.AnimatorInflater.loadStateListAnimator(
-                this, R.animator.press_scale));
+    private ImageButton panelButton(int icon, String description) {
+        ImageButton button = UiIcons.button(this, icon, textMain, description);
+        button.setBackground(pressSurface(greenSoft, border, greenDark));
+        return button;
     }
 
     private void addModeSwitch() {
@@ -2001,6 +2000,8 @@ public class MainActivity extends Activity {
         View.OnClickListener listener = v -> setScheduleMode(!showWholeWeek);
         card.setOnClickListener(listener);
         toggle.setOnClickListener(listener);
+        UiIcons.press(card);
+        UiIcons.press(toggle);
 
         addSettingsCard(card);
     }
@@ -2096,6 +2097,7 @@ public class MainActivity extends Activity {
         segment.setGravity(Gravity.CENTER);
         segment.setPadding(dp(10), dp(9), dp(10), dp(9));
         segment.setBackground(pillBackground(active ? green : greenSoft, active ? green : border));
+        UiIcons.press(segment);
         segment.setOnClickListener(v -> {
             selectSubgroup(value);
             refreshSettingsPanelContent();
@@ -2164,14 +2166,7 @@ public class MainActivity extends Activity {
         top.setGravity(Gravity.CENTER_VERTICAL);
         themePanel.addView(top);
 
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setContentDescription("Назад из тем");
-        back.setTextColor(textMain);
-        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
-        back.setGravity(Gravity.CENTER);
-        back.setTypeface(Typeface.DEFAULT_BOLD);
-        back.setBackground(pillBackground(greenSoft, border));
+        ImageButton back = panelButton(R.drawable.ic_back, "Назад из тем");
         back.setOnClickListener(v -> hideThemePanel());
         top.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
@@ -2275,6 +2270,7 @@ public class MainActivity extends Activity {
         segment.setMinHeight(dp(48));
         segment.setPadding(dp(4), dp(5), dp(4), dp(5));
         segment.setBackground(buttonBackground(active ? green : cardSurface, active ? green : cardSurface));
+        UiIcons.press(segment);
         segment.setOnClickListener(v -> {
             if (themeFilter == category) return;
             rememberThemeScroll();
@@ -2301,7 +2297,7 @@ public class MainActivity extends Activity {
         card.setFocusable(true);
         card.setContentDescription(theme.name + (active ? ", активная тема" : ""));
         card.setOnClickListener(v -> setThemeMode(theme.id));
-        addPressAnimation(card);
+        UiIcons.press(card);
         if (active) activeThemeCard = card;
 
         card.addView(themeThumbnail(theme), new LinearLayout.LayoutParams(
@@ -2321,12 +2317,8 @@ public class MainActivity extends Activity {
         caption.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
         if (active) {
-            TextView check = new TextView(this);
-            check.setText("✓");
-            check.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15);
-            check.setTypeface(Typeface.DEFAULT_BOLD);
-            check.setTextColor(Color.WHITE);
-            check.setGravity(Gravity.CENTER);
+            ImageView check = UiIcons.decoration(this, R.drawable.ic_check, Color.WHITE);
+            check.setPadding(dp(3), dp(3), dp(3), dp(3));
             check.setBackground(pillBackground(green, green));
             LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(dp(25), dp(25));
             chipParams.setMarginStart(dp(4));
@@ -2427,6 +2419,7 @@ public class MainActivity extends Activity {
         version.setGravity(Gravity.CENTER);
         version.setTypeface(Typeface.DEFAULT_BOLD);
         version.setPadding(0, dp(6), 0, dp(4));
+        UiIcons.press(version);
         version.setOnClickListener(v -> {
             versionTapCount++;
             if (versionTapCount >= 7) {
@@ -2525,6 +2518,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout settingsButtonCard(String titleText, String subtitleText) {
         LinearLayout card = settingsCard();
+        UiIcons.press(card);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
 
@@ -2548,11 +2542,7 @@ public class MainActivity extends Activity {
         subParams.setMargins(0, dp(4), 0, 0);
         textBox.addView(subtitle, subParams);
 
-        TextView arrow = new TextView(this);
-        arrow.setText("›");
-        arrow.setTextColor(greenDark);
-        arrow.setTextSize(24);
-        arrow.setGravity(Gravity.CENTER);
+        ImageView arrow = UiIcons.decoration(this, R.drawable.ic_chevron_right, greenDark);
         card.addView(arrow, new LinearLayout.LayoutParams(dp(32), dp(44)));
 
         return card;
@@ -2626,14 +2616,7 @@ public class MainActivity extends Activity {
         gradesPanel.addView(top, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setContentDescription("Назад из оценок");
-        back.setTextColor(textMain);
-        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
-        back.setGravity(Gravity.CENTER);
-        back.setTypeface(Typeface.DEFAULT_BOLD);
-        back.setBackground(pillBackground(greenSoft, border));
+        ImageButton back = panelButton(R.drawable.ic_back, "Назад из оценок");
         back.setOnClickListener(v -> hideGradesPanel());
         top.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
@@ -2896,12 +2879,9 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         statusCard.addView(row);
 
-        TextView dot = new TextView(this);
-        dot.setText(gradesJournalReady ? "✓" : "…");
-        dot.setTextColor(Color.WHITE);
-        dot.setTextSize(14);
-        dot.setTypeface(Typeface.DEFAULT_BOLD);
-        dot.setGravity(Gravity.CENTER);
+        ImageView dot = UiIcons.decoration(this,
+                gradesJournalReady ? R.drawable.ic_check : R.drawable.ic_clock, Color.WHITE);
+        dot.setPadding(dp(5), dp(5), dp(5), dp(5));
         dot.setBackground(pillBackground(green, green));
         LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(30), dp(30));
         dotParams.setMargins(0, 0, dp(10), 0);
@@ -3021,6 +3001,7 @@ public class MainActivity extends Activity {
         rememberPasswordCheck.setTextSize(14);
         rememberPasswordCheck.setPadding(dp(4), 0, dp(4), dp(6));
         applyThemeCheckBoxTint(rememberPasswordCheck);
+        UiIcons.press(rememberPasswordCheck);
         addGradesView(rememberPasswordCheck, 8);
 
         TextView loginButton = gradesBigButton("Войти в журнал СПО");
@@ -3269,7 +3250,7 @@ public class MainActivity extends Activity {
         button.setPadding(dp(12), dp(13), dp(12), dp(13));
         button.setMinHeight(dp(48));
         button.setBackground(pressSurface(green, green, Color.WHITE));
-        addPressAnimation(button);
+        UiIcons.press(button);
         return button;
     }
 
@@ -3283,7 +3264,7 @@ public class MainActivity extends Activity {
         button.setPadding(dp(10), dp(11), dp(10), dp(11));
         button.setMinHeight(dp(48));
         button.setBackground(pressSurface(greenSoft, border, greenDark));
-        addPressAnimation(button);
+        UiIcons.press(button);
         return button;
     }
 
@@ -3771,7 +3752,10 @@ public class MainActivity extends Activity {
             }
             labels[i] = option.optString("text");
         }
+        TextView tile = semester ? gradesSelectedSemesterView : gradesSelectedWeekView;
+        UiIcons.expanded(tile, true);
         appAlert()
+                .setOnDismissListener(ignored -> UiIcons.expanded(tile, false))
                 .setTitle(semester ? "Выбери семестр" : "Выбери неделю")
                 .setItems(labels, (dialog, which) -> {
                     if (!isCurrentGradesPage(view, navigation) || !gradesPanelOpen || picker != gradesPickerVersion) return;
@@ -4623,15 +4607,8 @@ public class MainActivity extends Activity {
         teachersPanel.addView(top, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setContentDescription(teacherScheduleOpen && !teacherScheduleFromGroup
+        ImageButton back = panelButton(R.drawable.ic_back, teacherScheduleOpen && !teacherScheduleFromGroup
                 ? "К списку преподавателей" : "Назад");
-        back.setTextColor(textMain);
-        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
-        back.setGravity(Gravity.CENTER);
-        back.setTypeface(Typeface.DEFAULT_BOLD);
-        back.setBackground(pillBackground(greenSoft, border));
         back.setOnClickListener(v -> {
             if (teacherScheduleOpen) {
                 leaveTeacherSchedule();
@@ -4653,10 +4630,11 @@ public class MainActivity extends Activity {
         if (!teacherScheduleOpen) {
             EditText search = new EditText(this);
             search.setSingleLine(true);
-            search.setHint("Поиск преподавателя");
+            search.setHint(layout.singleColumn ? "ФИО или ID" : "Поиск преподавателя");
             search.setText(query);
             search.setTextColor(textMain);
             search.setHintTextColor(textMuted);
+            UiIcons.search(search);
             search.setInputType(InputType.TYPE_CLASS_TEXT);
             search.setPadding(dp(12), dp(10), dp(12), dp(10));
             search.setBackground(locationBackground(cardSurface, border));
@@ -4702,7 +4680,7 @@ public class MainActivity extends Activity {
 
     private void addTeacherFilters(LinearLayout results) {
         teacherFilters = new LinearLayout(this);
-        teacherFilters.setOrientation(LinearLayout.HORIZONTAL);
+        teacherFilters.setOrientation(layout.splitTabs ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         teacherFilters.setGravity(Gravity.CENTER_VERTICAL);
         results.addView(teacherFilters, new LinearLayout.LayoutParams(-1, -2));
 
@@ -4725,9 +4703,15 @@ public class MainActivity extends Activity {
         button.setPadding(dp(6), dp(6), dp(6), dp(6));
         button.setMaxLines(2);
         button.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        UiIcons.end(button, R.drawable.ic_chevron_down, 16);
         button.setOnClickListener(view -> showTeacherCatalogChooser(faculty));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-        if (!faculty) params.leftMargin = dp(8);
+        LinearLayout.LayoutParams params = layout.splitTabs
+                ? new LinearLayout.LayoutParams(-1, -2)
+                : new LinearLayout.LayoutParams(0, -2, 1);
+        if (!faculty) {
+            if (layout.splitTabs) params.topMargin = dp(6);
+            else params.setMarginStart(dp(8));
+        }
         teacherFilters.addView(button, params);
         return button;
     }
@@ -4739,9 +4723,9 @@ public class MainActivity extends Activity {
 
         String faculty = teacherFacultyId.isEmpty() ? "Все факультеты" : teacherCatalog.facultyName(teacherFacultyId);
         String department = teacherDepartmentId.isEmpty() ? "Все кафедры" : teacherCatalog.departmentName(teacherDepartmentId);
-        teacherFacultyFilter.setText((layout.singleColumn && teacherFacultyId.isEmpty() ? "Факультеты" : faculty) + "\u00a0▾");
+        teacherFacultyFilter.setText(layout.singleColumn && teacherFacultyId.isEmpty() ? "Факультеты" : faculty);
         teacherFacultyFilter.setContentDescription("Факультет: " + faculty);
-        teacherDepartmentFilter.setText((layout.singleColumn && teacherDepartmentId.isEmpty() ? "Кафедры" : department) + "\u00a0▾");
+        teacherDepartmentFilter.setText(layout.singleColumn && teacherDepartmentId.isEmpty() ? "Кафедры" : department);
         teacherDepartmentFilter.setContentDescription("Кафедра: " + department);
     }
 
@@ -4756,7 +4740,11 @@ public class MainActivity extends Activity {
                 kind, labels, checked, restoring(kind) ? restorePicker : null, onSelect);
         restorePicker = null;
         styleDialogWindow(picker.getWindow());
+        TextView filter = kind == DirectoryPicker.Kind.FACULTY ? teacherFacultyFilter
+                : kind == DirectoryPicker.Kind.DEPARTMENT ? teacherDepartmentFilter : null;
+        UiIcons.expanded(filter, true);
         picker.setOnDismissListener(dialog -> {
+            UiIcons.expanded(filter, false);
             if (directoryPicker == picker) directoryPicker = null;
         });
         directoryPicker = picker;
@@ -5034,13 +5022,10 @@ public class MainActivity extends Activity {
 
         card.addView(textBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
-        TextView arrow = new TextView(this);
-        arrow.setText("›");
-        arrow.setTextColor(greenDark);
-        arrow.setTextSize(24);
-        arrow.setGravity(Gravity.CENTER);
+        ImageView arrow = UiIcons.decoration(this, R.drawable.ic_chevron_right, greenDark);
         card.addView(arrow, new LinearLayout.LayoutParams(dp(32), dp(44)));
 
+        UiIcons.press(card);
         card.setOnClickListener(v -> openTeacherSchedule(teacher));
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -5050,6 +5035,10 @@ public class MainActivity extends Activity {
     }
 
     private void addTeacherMessage(String title, String message) {
+        addTeacherMessage(title, message, false);
+    }
+
+    private void addTeacherMessage(String title, String message, boolean loading) {
         if (teachersPanelContent == null) return;
         LinearLayout card = settingsCard();
         card.setOrientation(LinearLayout.VERTICAL);
@@ -5059,6 +5048,7 @@ public class MainActivity extends Activity {
         titleView.setTextColor(textMain);
         titleView.setTextSize(17);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        if (loading) UiIcons.loadingLabel(titleView);
         card.addView(titleView);
 
         TextView messageView = new TextView(this);
@@ -5265,7 +5255,7 @@ public class MainActivity extends Activity {
 
     private void showTeacherScheduleLoading(TeacherItem teacher, String title) {
         teachersPanelContent.removeAllViews();
-        addTeacherMessage(title, teacher.name + " • сайт БелГУ");
+        addTeacherMessage(title, teacher.name + " • сайт БелГУ", true);
     }
 
     private void addTeacherScheduleActionButtons(TeacherItem teacher) {
@@ -5275,6 +5265,7 @@ public class MainActivity extends Activity {
         TextView refresh = teacherActionButton(fromCache ? "Показать список преподавателей" : "Обновить");
         refresh.setTextSize(18);
         refresh.setPadding(dp(10), dp(12), dp(10), dp(12));
+        if (!fromCache) UiIcons.end(refresh, R.drawable.ic_refresh, 20);
         refresh.setOnClickListener(v -> {
             if (fromCache) {
                 returnToTeacherList();
@@ -5300,18 +5291,16 @@ public class MainActivity extends Activity {
     private LinearLayout directoryWeekRow(Runnable previous, Runnable current, Runnable next) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = addWeekArrow(row, "‹", "Предыдущая неделя", previous);
+        ImageButton back = addWeekArrow(row, R.drawable.ic_chevron_left, "Предыдущая неделя", previous);
         back.setBackground(pressSurface(greenSoft, border, greenDark));
-        back.setTextColor(greenDark);
         TextView reset = gradesSmallButton(layout.shortFilters ? "Текущая" : "Текущая неделя");
         reset.setContentDescription("Вернуться к текущей неделе");
         reset.setOnClickListener(v -> current.run());
         LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(0, -2, 1);
         middle.setMargins(dp(8), 0, dp(8), 0);
         row.addView(reset, middle);
-        TextView forward = addWeekArrow(row, "›", "Следующая неделя", next);
+        ImageButton forward = addWeekArrow(row, R.drawable.ic_chevron_right, "Следующая неделя", next);
         forward.setBackground(pressSurface(greenSoft, border, greenDark));
-        forward.setTextColor(greenDark);
         return row;
     }
 
@@ -5325,6 +5314,7 @@ public class MainActivity extends Activity {
         button.setGravity(Gravity.CENTER);
         button.setMinimumHeight(dp(48));
         button.setPadding(dp(8), dp(9), dp(8), dp(9));
+        UiIcons.press(button);
         button.setBackground(pillBackground(green, green));
         return button;
     }
@@ -5339,13 +5329,10 @@ public class MainActivity extends Activity {
         header.setGravity(Gravity.CENTER_VERTICAL);
         card.addView(header);
 
-        TextView marker = new TextView(this);
+        ImageView marker = UiIcons.decoration(this, hasGradesSelection() ? R.drawable.ic_check : R.drawable.ic_minus,
+                hasGradesSelection() ? Color.WHITE : textMuted);
+        marker.setPadding(dp(5), dp(5), dp(5), dp(5));
         gradesSelectionMarker = marker;
-        marker.setText(hasGradesSelection() ? "✓" : "–");
-        marker.setTextColor(Color.WHITE);
-        marker.setTextSize(13);
-        marker.setTypeface(Typeface.DEFAULT_BOLD);
-        marker.setGravity(Gravity.CENTER);
         marker.setBackground(pillBackground(hasGradesSelection() ? green : border, hasGradesSelection() ? green : border));
         LinearLayout.LayoutParams markerParams = new LinearLayout.LayoutParams(dp(30), dp(30));
         markerParams.setMargins(0, 0, dp(10), 0);
@@ -5424,9 +5411,10 @@ public class MainActivity extends Activity {
         view.setBackground(locationBackground(cardSurface, border));
         view.setSingleLine(false);
         view.setLineSpacing(dp(3), 1.0f);
+        UiIcons.end(view, R.drawable.ic_chevron_down, 16);
         view.setClickable(true);
         view.setFocusable(true);
-        addPressAnimation(view);
+        UiIcons.press(view);
         return view;
     }
 
@@ -5446,7 +5434,8 @@ public class MainActivity extends Activity {
         if (gradesSelectionStatusView != null) {
             boolean selected = hasGradesSelection();
             if (gradesSelectionMarker != null) {
-                gradesSelectionMarker.setText(selected ? "✓" : "–");
+                UiIcons.show(gradesSelectionMarker, selected ? R.drawable.ic_check : R.drawable.ic_minus);
+                gradesSelectionMarker.setColorFilter(selected ? Color.WHITE : textMuted);
                 gradesSelectionMarker.setBackground(pillBackground(selected ? green : border, selected ? green : border));
             }
             gradesSelectionStatusView.setText(selected ? "активно" : "пусто");
@@ -5900,7 +5889,9 @@ public class MainActivity extends Activity {
 
         String[] items = {"1 подгруппа", "2 подгруппа", "Все подгруппы"};
         int checked = SUBGROUP_1.equals(selectedSubgroup) ? 0 : SUBGROUP_2.equals(selectedSubgroup) ? 1 : 2;
+        UiIcons.expanded(subgroupPill, true);
         appAlert()
+                .setOnDismissListener(ignored -> UiIcons.expanded(subgroupPill, false))
                 .setTitle("Выбор подгруппы")
                 .setSingleChoiceItems(items, checked, (dialog, which) -> {
                     if (which == 0) selectSubgroup(SUBGROUP_1);
@@ -5929,6 +5920,7 @@ public class MainActivity extends Activity {
             showSchedule(currentResult);
             setLoading(groupLoading);
         }
+        animateScheduleCards(0);
         ScheduleWidgetProvider.updateAllWidgets(this);
     }
 
@@ -5943,18 +5935,6 @@ public class MainActivity extends Activity {
         }
         updateScheduleTabs();
         if (progressBar != null) progressBar.setIndeterminateTintList(ColorStateList.valueOf(greenDark));
-        if (settingsButton != null) {
-            settingsButton.setText("⚙");
-        }
-        if (themeToggleButton != null) {
-            themeToggleButton.setText(darkMode ? "☾" : "☀");
-        }
-        if (subgroupMenuButton != null) {
-            subgroupMenuButton.setText(subgroupDisplayShort() + "  ▾");
-        }
-        if (dayMenuButton != null) {
-            dayMenuButton.setText(showWholeWeek ? "Вся неделя" : "Сегодня");
-        }
     }
 
     private String subgroupDisplayShort() {
@@ -6009,15 +5989,7 @@ public class MainActivity extends Activity {
         if (auditoriumPanel != null) auditoriumPanel.setBackgroundColor(background);
         if (groupPill != null) styleHeaderControl(groupPill);
         if (subgroupPill != null) styleHeaderControl(subgroupPill);
-        if (settingsButton != null) {
-            settingsButton.setText("⚙");
-            styleHeaderControl(settingsButton);
-        }
-        if (themeToggleButton != null) {
-            themeToggleButton.setText(darkMode ? "☾" : "☀");
-            themeToggleButton.setBackground(pillBackground(Color.argb(52, 255, 255, 255), Color.argb(90, 255, 255, 255)));
-        }
-        if (subgroupMenuButton != null) subgroupMenuButton.setBackground(pillBackground(Color.argb(52, 255, 255, 255), Color.argb(90, 255, 255, 255)));
+        if (settingsButton != null) styleHeaderControl(settingsButton);
         if (summaryView != null) summaryView.setTextColor(textMuted);
         if (statusView != null) statusView.setTextColor(textMuted);
         if (listLayout != null) listLayout.setBackgroundColor(background);
@@ -6219,7 +6191,7 @@ public class MainActivity extends Activity {
     private void showSchedule(ScheduleResult result) {
         currentResult = result;
         renderedScheduleMoment = scheduleMoment(result);
-        setLoading(false);
+        setLoading(groupLoading);
         listLayout.removeAllViews();
 
         if (showWholeWeek || groupDisplayedWeek.equals(ScheduleDataHelper.nextWeekKey(Calendar.getInstance()))) {
@@ -6359,6 +6331,7 @@ public class MainActivity extends Activity {
         progressBar.setVisibility(loading ? View.VISIBLE : View.GONE);
         refreshButton.setEnabled(!loading);
         refreshButton.setAlpha(loading ? 0.65f : 1f);
+        UiIcons.loading(refreshButton, loading);
     }
 
 
@@ -6603,7 +6576,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         String rowSubgroup = ScheduleDataHelper.extractSubgroupFromLine(label);
         String subgroup = rowSubgroup != null ? rowSubgroup
                 : scheduleGroup.equals(group) ? selectedSubgroup : SUBGROUP_ALL;
-        view.setText(getString(R.string.subject_link, view.getText()));
+        UiIcons.end(view, R.drawable.ic_chevron_right, 15);
         view.setContentDescription(label + ". Оставшиеся пары и курс в Пегасе");
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setMinHeight(dp(40));
@@ -6613,7 +6586,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
             openSubject = new SubjectCard(subject, group, subgroup, date, time);
             openSubject.show();
         });
-        addPressAnimation(view);
+        UiIcons.press(view);
     }
 
     private final class SubjectCard {
@@ -6670,10 +6643,8 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
             String section = SUBGROUP_ALL.equals(subgroup) ? "Все подгруппы" : subgroup + " подгруппа";
             header.addView(text("Группа " + group + "  ·  " + section, 13, textMuted, false),
                     new LinearLayout.LayoutParams(0, -2, 1));
-            TextView close = dialogAction("×", false, this::dismiss);
-            close.setContentDescription("Закрыть карточку предмета");
-            close.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 22);
-            close.setPadding(0, 0, 0, 0);
+            ImageButton close = panelButton(R.drawable.ic_close, "Закрыть карточку предмета");
+            close.setOnClickListener(v -> dismiss());
             header.addView(close, new LinearLayout.LayoutParams(dp(46), dp(46)));
             content.addView(header);
             content.addView(text(subject, 21, textMain, true), spaced(3));
@@ -6681,7 +6652,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
             period.setMinHeight(dp(46));
             period.setFocusable(true);
             period.setOnClickListener(v -> editDates());
-            addPressAnimation(period);
+            UiIcons.press(period);
             content.addView(period, spaced(0));
             content.addView(details, spaced(0));
             LinearLayout footer = new LinearLayout(MainActivity.this);
@@ -6720,6 +6691,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
                 summary = null;
                 expanded = false;
                 period.setText("");
+                UiIcons.end(period, 0, 0);
                 period.setEnabled(false);
                 details.removeAllViews();
                 ProgressBar loading = new ProgressBar(MainActivity.this, null,
@@ -6761,7 +6733,8 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         private void showDates() {
             SemesterDates term = repository.dates;
             String range = SemesterDates.display(term.start) + " – " + SemesterDates.display(term.end);
-            period.setText(getString(R.string.subject_link, term.estimated ? "Примерные даты · " + range : range));
+            period.setText(term.estimated ? "Примерные даты · " + range : range);
+            UiIcons.end(period, R.drawable.ic_calendar, 18);
             period.setContentDescription("Изменить даты семестра. " + period.getText());
             period.setEnabled(true);
         }
@@ -6801,8 +6774,10 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         private void addCourseButton(String id) {
             String url = id.isEmpty() ? PegasLinks.SEARCH + "?search=" + Uri.encode(SubjectSchedule.searchTitle(subject))
                     : PegasLinks.COURSE + id;
-            details.addView(dialogAction(id.isEmpty() ? "Найти в Пегасе  ›" : "Открыть курс в Пегасе  ›", true,
-                    () -> openPegas(url, subject)), spaced(10));
+            TextView course = dialogAction(id.isEmpty() ? "Найти в Пегасе" : "Открыть курс в Пегасе", true,
+                    () -> openPegas(url, subject));
+            UiIcons.end(course, id.isEmpty() ? R.drawable.ic_search : R.drawable.ic_chevron_right, 18);
+            details.addView(course, spaced(10));
         }
 
         private void render() {
@@ -6869,7 +6844,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
             SemesterRepository data = repository;
             SemesterDates dates = data.dates;
             int[] ends = {dates.winterEnd, dates.summerEnd};
-            LinearLayout box = dialogContent("Даты семестров", "№");
+            LinearLayout box = dialogContent("Даты семестров", R.drawable.ic_calendar);
             editor = createContentDialog(box);
             String source = data.custom ? "Даты заданы вручную." : dates.estimated
                     ? "Точных дат для этой группы нет. Укажи их по своему графику."
@@ -6995,7 +6970,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
 
     private TextView lessonLink(String label, String description, boolean chip, Runnable open) {
         TextView link = new TextView(this);
-        link.setText(open == null ? label : getString(R.string.subject_link, label));
+        link.setText(label);
         link.setContentDescription(description);
         link.setTextSize(chip ? 12 : 13);
         link.setTextColor(chip ? greenDark : textMuted);
@@ -7005,8 +6980,9 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         link.setPadding(chip ? dp(8) : 0, dp(4), dp(5), dp(4));
         if (chip && open != null) link.setBackground(pressSurface(greenSoft, Color.TRANSPARENT, greenDark));
         if (open != null) {
+            UiIcons.end(link, R.drawable.ic_chevron_right, 14);
             link.setOnClickListener(v -> open.run());
-            addPressAnimation(link);
+            UiIcons.press(link);
         }
         return link;
     }
@@ -7274,7 +7250,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             updateButton.setText("Проверка...");
         }
         if (!updates.manual) return;
-        LinearLayout content = dialogContent("Проверяю обновления", "↻");
+        LinearLayout content = dialogContent("Проверяю обновления", R.drawable.ic_refresh);
         ProgressBar indicator = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         indicator.setIndeterminateTintList(ColorStateList.valueOf(greenDark));
         indicator.setIndeterminate(true);
@@ -7475,7 +7451,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         updates.release = updateInfo;
 
         LinearLayout content = dialogContent(hasUpdate ? "Доступно обновление" : "Обновлений нет",
-                hasUpdate ? "↑" : "✓");
+                hasUpdate ? R.drawable.ic_update : R.drawable.ic_check);
         addVersionRow(content, "На этом телефоне", "v" + currentVersion, true);
         addVersionRow(content, "Последний релиз GitHub", updateInfo.tagName, false);
         if (hasUpdate) {
@@ -7763,7 +7739,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         if (updateProgressDialog != null && updateProgressDialog.isShowing()) return;
         updates.progressVisible = true;
         updates.tag = tagName;
-        downloadedUpdateUri = null;
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -7775,12 +7750,10 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         top.setPadding(dp(2), dp(2), dp(2), dp(8));
         box.addView(top);
 
-        updateProgressIcon = new TextView(this);
-        updateProgressIcon.setText("⬇");
-        updateProgressIcon.setTextSize(30);
-        updateProgressIcon.setGravity(Gravity.CENTER);
-        updateProgressIcon.setPadding(0, 0, dp(12), 0);
-        top.addView(updateProgressIcon, new LinearLayout.LayoutParams(dp(46), LinearLayout.LayoutParams.WRAP_CONTENT));
+        updateProgressIcon = UiIcons.decoration(this, R.drawable.ic_download, greenDark);
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(36), dp(36));
+        iconParams.setMarginEnd(dp(10));
+        top.addView(updateProgressIcon, iconParams);
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -7822,16 +7795,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         box.addView(hint, hintParams);
 
         updateProgressContent = box;
-        box.setOnClickListener(v -> {
-            if (downloadedUpdateUri != null) {
-                openApkInstaller(downloadedUpdateUri);
-            }
-        });
-        updateProgressIcon.setOnClickListener(v -> {
-            if (downloadedUpdateUri != null) {
-                openApkInstaller(downloadedUpdateUri);
-            }
-        });
 
         ScrollView progress = new ScrollView(this);
         progress.addView(box);
@@ -7867,7 +7830,6 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             return;
         }
 
-        updateProgressIcon.setText("⬇");
         updateProgressTitle.setText("Скачивается " + tagName);
 
         if (customText != null && !customText.isEmpty()) {
@@ -7893,17 +7855,15 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         if (isFinishing() || isDestroyed()) return;
         updates.ready = apkUri;
         updates.tag = tagName;
-        downloadedUpdateUri = apkUri;
 
         if (updateProgressDialog == null || !updateProgressDialog.isShowing()) {
             showUpdateDownloadProgressDialog(tagName);
-            downloadedUpdateUri = apkUri;
         }
 
         Button cancel = updateProgressDialog.getButton(AlertDialog.BUTTON_NEUTRAL);
         if (cancel != null) cancel.setVisibility(View.GONE);
         if (updateProgressIcon != null) {
-            updateProgressIcon.setText("📄");
+            UiIcons.show(updateProgressIcon, R.drawable.ic_apk);
         }
         if (updateProgressTitle != null) {
             updateProgressTitle.setText("APK скачан");
@@ -7916,11 +7876,9 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             updateProgressBar.setProgress(1000);
         }
         if (updateProgressContent != null) {
-            updateProgressContent.setClickable(true);
+            UiIcons.press(updateProgressContent);
+            updateProgressContent.setFocusable(true);
             updateProgressContent.setOnClickListener(v -> openApkInstaller(apkUri));
-        }
-        if (updateProgressIcon != null) {
-            updateProgressIcon.setOnClickListener(v -> openApkInstaller(apkUri));
         }
 
         Toast.makeText(this, "APK скачан. Нажми на значок файла для установки.", Toast.LENGTH_LONG).show();
@@ -8048,14 +8006,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         auditoriumPanel.addView(top, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setContentDescription("Назад");
-        back.setTextColor(textMain);
-        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
-        back.setGravity(Gravity.CENTER);
-        back.setTypeface(Typeface.DEFAULT_BOLD);
-        back.setBackground(pillBackground(greenSoft, border));
+        ImageButton back = panelButton(R.drawable.ic_back, "Назад");
         back.setOnClickListener(v -> hideAuditoriumPanel());
         top.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
@@ -8203,19 +8154,13 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         auditoriumPanel.addView(top, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setTextColor(textMain);
-        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30);
-        back.setGravity(Gravity.CENTER);
-        back.setTypeface(Typeface.DEFAULT_BOLD);
-        back.setBackground(pillBackground(greenSoft, border));
+        ImageButton back = panelButton(R.drawable.ic_back,
+                fromDirectory ? "К выбору аудитории" : "Назад к расписанию");
         top.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         TextView title = new TextView(this);
         String buildingText = building == null || building.trim().isEmpty()
                 ? "" : " • " + buildingLabel(building).replaceFirst("^Корпус ", "корпус\u00a0");
-        back.setContentDescription(fromDirectory ? "К выбору аудитории" : "Назад к расписанию");
         back.setOnClickListener(v -> leaveAuditorium());
         title.setText((layout.shortFilters ? "Ауд. " : "Аудитория ") + room + buildingText);
         title.setTextColor(textMain);
@@ -8223,18 +8168,15 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setMaxLines(2);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        UiIcons.press(title);
         title.setOnClickListener(v -> appAlert().setTitle("Аудитория " + room)
                 .setMessage(building).setPositiveButton("Закрыть", null).show());
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         titleParams.setMargins(dp(12), 0, 0, 0);
         top.addView(title, titleParams);
 
-        TextView refresh = gradesSmallButton("↻");
-        refresh.setContentDescription("Обновить расписание аудитории");
-        refresh.setPadding(0, 0, 0, 0);
-        refresh.setMinHeight(0);
-        refresh.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 22);
-        refresh.setSingleLine(true);
+        ImageButton refresh = panelButton(R.drawable.ic_refresh, "Обновить расписание аудитории");
+        refresh.setColorFilter(greenDark);
         LinearLayout.LayoutParams refreshParams = new LinearLayout.LayoutParams(dp(44), dp(44));
         refreshParams.setMargins(dp(8), 0, 0, 0);
         top.addView(refresh, refreshParams);
@@ -8263,6 +8205,8 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             return;
         }
 
+        auditoriumRefresh = refresh;
+        UiIcons.loading(refresh, true);
         refresh.setOnClickListener(v -> changeAuditoriumWeek(EntitySchedulePage.Action.REFRESH));
         LinearLayout content = auditoriumPanelContent;
         auditoriumSchedulePage = new EntitySchedulePage(groupLoader, ScheduleDataHelper.Directory.ROOM,
@@ -8270,11 +8214,13 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
                 new EntitySchedulePage.Listener() {
                     @Override
                     public void onSchedule(String week, DirectoryLessons lessons) {
+                        UiIcons.loading(refresh, false);
                         renderAuditoriumSchedule(content, lessons, week);
                     }
 
                     @Override
                     public void onFailure(String message) {
+                        UiIcons.loading(refresh, false);
                         content.removeAllViews();
                         addAuditoriumMessage(content, "Не удалось загрузить расписание", message);
                     }
@@ -8284,6 +8230,8 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
     }
 
     private void closeAuditoriumSchedulePage() {
+        UiIcons.loading(auditoriumRefresh, false);
+        auditoriumRefresh = null;
         if (auditoriumSchedulePage != null) {
             auditoriumSchedulePage.close();
             auditoriumSchedulePage = null;
@@ -8292,6 +8240,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
 
     private void changeAuditoriumWeek(EntitySchedulePage.Action action) {
         if (auditoriumSchedulePage == null) return;
+        UiIcons.loading(auditoriumRefresh, true);
         restoreRoomPosition = restoreRoomOffset = 0;
         auditoriumPanelContent.removeAllViews();
         addAuditoriumMessage(auditoriumPanelContent, "Загружаю расписание", "Сайт БелГУ");
@@ -8374,6 +8323,7 @@ private void addBodyLine(LinearLayout parent, String text, boolean important, in
             type.setText(teacherLessonShortType(parsed));
             time.setText(parsed.time.isEmpty() ? parsed.pairName : parsed.time);
             subject.setOnClickListener(null);
+            UiIcons.end(subject, 0, 0);
             subject.setClickable(false);
             subject.setFocusable(false);
             subject.setContentDescription(null);

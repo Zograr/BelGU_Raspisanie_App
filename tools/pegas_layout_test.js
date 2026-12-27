@@ -117,6 +117,16 @@
     await wait();
     check(shown(reused), 'show ordinary message after node reuse');
     check(enrollments === 0, 'never click a positive action');
+    if (CSS.supports('scale', '0.96') && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+        const button = document.createElement('button');
+        button.className = 'btn';
+        button.style.transform = 'translateX(2px)';
+        root.appendChild(button);
+        check(getComputedStyle(button).transitionProperty.includes('scale') &&
+            getComputedStyle(button).transform !== 'none', 'button feedback keeps page transforms');
+        button.disabled = true;
+        check(!getComputedStyle(button).transitionProperty.includes('scale'), 'disabled controls skip feedback');
+    }
     root.remove();
     document.documentElement.dataset.pegasChecks = JSON.stringify(checks);
     const out = document.getElementById('result');

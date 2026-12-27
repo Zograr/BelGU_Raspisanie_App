@@ -177,7 +177,7 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         RemoteViews views = new RemoteViews(context.getPackageName(), resource);
         theme.applyBase(views);
         theme.badge(views, R.id.widget_status);
-        theme.badge(views, R.id.widget_refresh);
+        theme.refreshIcon(views);
         theme.text(views, R.id.widget_time, theme.main);
         theme.text(views, R.id.widget_lesson, compact ? theme.sub : theme.main);
 
@@ -197,7 +197,6 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         views.setContentDescription(R.id.widget_status, schedule.description());
         views.setTextViewText(R.id.widget_time, time);
         views.setTextViewText(R.id.widget_lesson, lesson);
-        views.setTextViewTextSize(R.id.widget_refresh, unit, compact ? 14 : 16);
         views.setTextViewTextSize(R.id.widget_status, unit, layout.size(compact ? 10 : 11, layout.width < 160 ? 10 : 13));
         views.setTextViewTextSize(R.id.widget_time, unit, clockSize);
         views.setTextViewTextSize(R.id.widget_lesson, unit, lessonSize);
@@ -228,7 +227,7 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         theme.applyBase(views);
         theme.text(views, R.id.widget_today_title, theme.main);
         theme.badge(views, R.id.widget_today_date);
-        theme.badge(views, R.id.widget_refresh);
+        theme.refreshIcon(views);
         theme.text(views, R.id.widget_updated, theme.muted);
         views.removeAllViews(R.id.widget_pairs_container);
 
@@ -237,7 +236,6 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.widget_today_date, layout.dayDate(schedule.date));
         views.setContentDescription(R.id.widget_today_date, schedule.date);
         int visible = Math.min(schedule.pairs.size(), layout.rows());
-        views.setTextViewTextSize(R.id.widget_refresh, TypedValue.COMPLEX_UNIT_DIP, 15);
         views.setTextViewTextSize(R.id.widget_today_title, TypedValue.COMPLEX_UNIT_DIP, layout.size(15, 16));
         views.setTextViewTextSize(R.id.widget_today_date, TypedValue.COMPLEX_UNIT_DIP, layout.size(10, 12));
         views.setTextViewTextSize(R.id.widget_updated, TypedValue.COMPLEX_UNIT_DIP, layout.size(9, 11));
@@ -449,6 +447,11 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
 
         void text(RemoteViews views, int id, int color) {
             views.setTextColor(id, color);
+        }
+
+        void refreshIcon(RemoteViews views) {
+            views.setInt(R.id.widget_refresh, "setColorFilter", main);
+            views.setInt(R.id.widget_refresh, "setBackgroundResource", badgeRes);
         }
 
         void badge(RemoteViews views, int id) {

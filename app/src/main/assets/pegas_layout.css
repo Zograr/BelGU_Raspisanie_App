@@ -176,3 +176,16 @@ p:has(> #auth-max-login), .login-identityprovider:has(> a[href*="/auth/max/"]),
   .activity-item .activity-info, .activity-item .activity-completion { max-width: 100%; }
   .activity-item .automatic-completion-conditions .badge { white-space: normal; }
 }
+
+/* Keep Moodle's own transforms and the layout of neighbouring buttons intact. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (scale: 0.96) {
+    :is(button, input, a).btn:not(:disabled, .disabled, [aria-disabled="true"]) {
+      transition: scale 160ms ease-out;
+    }
+    :is(button, input, a).btn:not(:disabled, .disabled, [aria-disabled="true"]):active {
+      scale: 0.96;
+      transition-duration: 45ms;
+    }
+  }
+}
