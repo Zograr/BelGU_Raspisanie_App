@@ -87,11 +87,12 @@ public class ScheduleRefreshJob extends JobService {
 
         private boolean refresh() {
             Context context = ScheduleRefreshJob.this;
+            WeekStore.cleanDirectory(context);
             String group = ScheduleDataHelper.group(context);
             String subgroup = ScheduleDataHelper.subgroup(context);
             Calendar date = Calendar.getInstance();
             String week = ScheduleDataHelper.weekKey(date, false);
-            long revision = ScheduleDataHelper.cacheRevision(context, group);
+            long revision = ScheduleDataHelper.cacheRevision();
             String current = fetchWeek(group, week);
             if (cancelled || !group.equals(ScheduleDataHelper.group(context))) return false;
             if (!week.equals(ScheduleDataHelper.currentWeekKey())) return true;
@@ -99,17 +100,17 @@ public class ScheduleRefreshJob extends JobService {
                 ScheduleDataHelper.saveFetchedScheduleIfCurrent(context, group, revision, current);
             }
             String knownCurrent = current != null ? current
-                    : ScheduleDataHelper.scheduleCache(context, group, true, week).text;
+                    : ScheduleDataHelper.scheduleCache(context, group, week).text;
             if (!shouldFetchNext(knownCurrent, date, subgroup) || cancelled) return current == null;
 
             String nextWeek = ScheduleDataHelper.nextWeekKey(date);
             ScheduleDataHelper.CachedSchedule previous =
-                    ScheduleDataHelper.scheduleCache(context, group, true, nextWeek);
+                    ScheduleDataHelper.scheduleCache(context, group, nextWeek);
             String next = fetchWeek(group, nextWeek);
             if (!cancelled && next != null && group.equals(ScheduleDataHelper.group(context))
                     && week.equals(ScheduleDataHelper.currentWeekKey())) {
                 ScheduleDataHelper.CachedSchedule saved =
-                        ScheduleDataHelper.scheduleCache(context, group, true, nextWeek);
+                        ScheduleDataHelper.scheduleCache(context, group, nextWeek);
                 if (saved.text.equals(previous.text) && saved.updated.equals(previous.updated)) {
                     ScheduleDataHelper.saveBrowsedWeek(context, group, nextWeek, next);
                 }

@@ -147,6 +147,7 @@ final class GradeAlerts {
                     }
                     if (!report.weeks.isEmpty()) {
                         observe(context, term, report);
+                        new GradesCache(context).update(term, report);
                         state.edit().putInt(OFFSET, offset + 1).apply();
                     }
                 }

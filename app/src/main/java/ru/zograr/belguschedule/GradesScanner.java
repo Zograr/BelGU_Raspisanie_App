@@ -40,6 +40,8 @@ final class GradesScanner {
     private final GradesReport report = new GradesReport();
     private WebView web;
     private List<String> weeks = new ArrayList<>();
+    private List<String> calendar = new ArrayList<>();
+    private GradesReport known;
     private boolean started;
     private int index;
     private int generation;
@@ -49,6 +51,18 @@ final class GradesScanner {
         this.recent = recent;
         this.olderIndex = olderIndex;
         this.listener = listener;
+    }
+
+    void reuse(GradesReport saved) {
+        known = saved;
+    }
+
+    List<String> calendar() {
+        return calendar;
+    }
+
+    GradesReport collected() {
+        return report;
     }
 
     void start(Context context) {
@@ -152,9 +166,9 @@ final class GradesScanner {
                 JSONObject option = options.optJSONObject(i);
                 if (option != null) labels.add(option.optString("text", ""));
             }
-            weeks = GradesWeek.available(labels, today());
-            if (weeks.isEmpty()) { finish(Result.NO_WEEKS); return; }
-            if (recent) weeks = GradesWeek.pollWindow(weeks, olderIndex);
+            calendar = GradesWeek.available(labels, today());
+            if (calendar.isEmpty()) { finish(Result.NO_WEEKS); return; }
+            weeks = recent ? GradesWeek.pollWindow(calendar, olderIndex) : GradesArchive.missing(calendar, known);
             listener.progress(0, weeks.size());
             next();
         });
@@ -214,7 +228,7 @@ final class GradesScanner {
     private void finish(Result result) {
         if (generation != 0) return;
         cancel();
-        listener.finished(report, weeks.size(), result);
+        listener.finished(report, recent ? weeks.size() : calendar.size(), result);
     }
 
     void cancel() {

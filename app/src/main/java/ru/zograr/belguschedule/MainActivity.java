@@ -107,9 +107,6 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     static final String PREFS = "schedule_cache";
-    private static final String KEY_TEXT = "last_text";
-    private static final String KEY_DATE = "last_date";
-    private static final String KEY_UPDATED = "last_updated";
     private static final String KEY_GROUP = "selected_group";
     private static final String KEY_SUBGROUP = "selected_subgroup";
     private static final String KEY_SHOW_WEEK = "show_whole_week_v2";
@@ -859,10 +856,8 @@ public class MainActivity extends Activity {
     private TextView weekModeTab;
     private TextView gradesTab;
     private TextView pegasTab;
-    private TextView sessionTab;
     private LinearLayout studyTabs;
     private final Set<String> expandedLessons = new HashSet<>();
-    private SessionSheet sessionSheet;
     private StudySheet orderSheet;
     private ImageButton previousGroupWeek;
     private ImageButton nextGroupWeek;
@@ -975,6 +970,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         scheduleGroup = prefs.getString(KEY_GROUP, DEFAULT_GROUP);
+        catalogLoader.execute(() -> WeekStore.cleanDirectory(getApplicationContext()));
         scheduleUrl = buildScheduleUrl(scheduleGroup);
         selectedSubgroup = prefs.getString(KEY_SUBGROUP, SUBGROUP_ALL);
         showWholeWeek = prefs.getBoolean(KEY_SHOW_WEEK, false);
@@ -1072,10 +1068,6 @@ public class MainActivity extends Activity {
                     openSubject.subgroup, openSubject.date, openSubject.time});
             state.putBoolean("subject_expanded", openSubject.expanded);
         }
-        if (sessionSheet != null && sessionSheet.isShowing()) {
-            state.putString("session_date", sessionSheet.anchor);
-            state.putInt("session_scroll", sessionSheet.scroll.getScrollY());
-        }
     }
 
     private static int scrollPosition(View content) {
@@ -1143,9 +1135,6 @@ public class MainActivity extends Activity {
                 showAuditoriumMenuPanel(building, room, url);
             }
         }
-        if (state.containsKey("session_date")) {
-            showExamSession(state.getString("session_date"), state.getInt("session_scroll"));
-        }
         String[] subject = state.getStringArray("subject_card");
         if (subject != null && subject.length == 5) {
             openSubject = new SubjectCard(subject[0], subject[1], subject[2], subject[3], subject[4]);
@@ -1192,7 +1181,6 @@ public class MainActivity extends Activity {
         super.onStart();
         main.removeCallbacks(scheduleClock);
         scheduleClock.run();
-        if (sessionSheet != null && sessionSheet.isShowing()) sessionSheet.refreshClocks();
         if (headerBreathingAnimator != null && headerBreathingAnimator.isPaused()) headerBreathingAnimator.resume();
         if (backgroundBreathingAnimator != null && backgroundBreathingAnimator.isPaused()) backgroundBreathingAnimator.resume();
     }
@@ -1201,7 +1189,6 @@ public class MainActivity extends Activity {
     protected void onStop() {
         main.removeCallbacks(scheduleClock);
         releaseHiddenSchedule();
-        if (sessionSheet != null) sessionSheet.pauseClock();
         if (headerBreathingAnimator != null) headerBreathingAnimator.pause();
         if (backgroundBreathingAnimator != null) backgroundBreathingAnimator.pause();
         super.onStop();
@@ -1209,7 +1196,6 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (sessionSheet != null) sessionSheet.dismiss();
         if (orderSheet != null) orderSheet.dismiss();
         if (openSubject != null) openSubject.dismiss();
         if (directoryPicker != null) directoryPicker.dismiss();
@@ -1467,8 +1453,7 @@ public class MainActivity extends Activity {
 
     private void buildStudyTabs() {
         studyTabs.removeAllViews();
-        android.content.res.Configuration config = getResources().getConfiguration();
-        int columns = StudyTabs.columns(config.screenWidthDp, config.fontScale, Build.VERSION.SDK_INT);
+        int columns = layout.splitTabs ? 2 : 4;
         String[] order = StudyTabs.read(getSharedPreferences(PREFS, MODE_PRIVATE).getString(StudyTabs.KEY, ""));
         LinearLayout row = null;
         for (int i = 0; i < order.length; i++) {
@@ -1479,31 +1464,17 @@ public class MainActivity extends Activity {
                 studyTabs.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
             String label = StudyTabs.label(order[i]);
-            int margin = i % columns == 0 ? 0 : 3;
+            int margin = i % columns == 0 ? 0 : 4;
             switch (order[i]) {
                 case "today": todayModeTab = addScheduleTab(row, label, margin, () -> setScheduleMode(false)); break;
                 case "week": weekModeTab = addScheduleTab(row, label, margin, () -> setScheduleMode(true)); break;
                 case "grades": gradesTab = addScheduleTab(row, label, margin, this::showGradesPanel); break;
                 case "pegas": pegasTab = addScheduleTab(row, label, margin, () -> openPegas(PegasLinks.COURSES, "")); break;
-                case "session": sessionTab = addScheduleTab(row, label, margin, this::showExamSession); break;
                 default: break;
             }
         }
     }
 
-    private void showExamSession() {
-        String date = selectedGroupMonday != null && !groupDisplayedWeek.isEmpty()
-                ? ScheduleDataHelper.weekDate(groupDisplayedWeek, 0) : todayString();
-        showExamSession(date, 0);
-    }
-
-    private void showExamSession(String date, int scroll) {
-        if (sessionSheet != null && sessionSheet.isShowing()) return;
-        sessionSheet = new SessionSheet(this, ScheduleTheme.find(themeMode), subjectLoader,
-                scheduleGroup, selectedSubgroup, date, scroll);
-        sessionSheet.setOnDismissListener(dialog -> { if (dialog == sessionSheet) sessionSheet = null; });
-        sessionSheet.show();
-    }
 
     private void editStudyTabs() {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -1511,9 +1482,10 @@ public class MainActivity extends Activity {
         StudySheet sheet = new StudySheet(this, ScheduleTheme.find(themeMode), "Порядок вкладок");
         orderSheet = sheet;
         sheet.setOnDismissListener(dialog -> { if (dialog == orderSheet) orderSheet = null; });
-        LinearLayout rows = sheet.card(false);
+        sheet.body.addView(sheet.note("Нажми на две вкладки, чтобы поменять их местами."), sheet.gap(6));
+        LinearLayout rows = sheet.column();
         sheet.body.addView(rows, sheet.gap(8));
-        renderTabOrder(sheet, rows, order);
+        renderTabOrder(sheet, rows, order, -1);
         sheet.body.addView(sheet.action("Сохранить", true, () -> {
             prefs.edit().putString(StudyTabs.KEY, StudyTabs.encode(order)).apply();
             buildStudyTabs();
@@ -1522,32 +1494,29 @@ public class MainActivity extends Activity {
         }), sheet.gap(12));
         sheet.body.addView(sheet.action("Вернуть обычный порядок", false, () -> {
             System.arraycopy(StudyTabs.read(""), 0, order, 0, order.length);
-            renderTabOrder(sheet, rows, order);
+            renderTabOrder(sheet, rows, order, -1);
         }), sheet.gap(7));
         sheet.show();
     }
 
-    private void renderTabOrder(StudySheet sheet, LinearLayout rows, String[] order) {
+    private void renderTabOrder(StudySheet sheet, LinearLayout rows, String[] order, int selected) {
         rows.removeAllViews();
         for (int i = 0; i < order.length; i++) {
-            final int index = i;
+            int index = i;
             String name = StudyTabs.label(order[i]);
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.addView(sheet.text(name, 15, textMain, true), new LinearLayout.LayoutParams(0, -2, 1));
-            for (int direction : new int[]{-1, 1}) {
-                int icon = direction < 0 ? R.drawable.ic_chevron_left : R.drawable.ic_chevron_right;
-                ImageButton change = sheet.icon(icon, name + (direction < 0 ? " выше" : " ниже"), () -> {
-                    StudyTabs.move(order, index, direction);
-                    renderTabOrder(sheet, rows, order);
-                    rows.announceForAccessibility(name + " · " + (index + direction + 1) + " из " + order.length);
-                });
-                change.setRotation(90f);
-                if (index + direction < 0 || index + direction >= order.length) change.setVisibility(View.INVISIBLE);
-                row.addView(change, sheet.square());
-            }
-            rows.addView(row, sheet.gap(0));
-            if (i < order.length - 1) addDivider(rows, 0);
+            TextView tab = sheet.action((i + 1) + "   " + name, selected == i, () -> {
+                if (selected < 0) {
+                    renderTabOrder(sheet, rows, order, index);
+                    rows.announceForAccessibility("Выбрано «" + name + "». Выбери вторую вкладку.");
+                } else {
+                    StudyTabs.swap(order, selected, index);
+                    renderTabOrder(sheet, rows, order, -1);
+                    rows.announceForAccessibility(name + " · " + (selected + 1) + " из " + order.length);
+                }
+            });
+            tab.setSelected(selected == i);
+            tab.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            rows.addView(tab, sheet.gap(i == 0 ? 0 : 6));
         }
     }
 
@@ -1604,7 +1573,6 @@ public class MainActivity extends Activity {
         styleScheduleTab(weekModeTab, showWholeWeek);
         styleScheduleTab(gradesTab, false);
         styleScheduleTab(pegasTab, false);
-        styleScheduleTab(sessionTab, false);
         styleWeekArrow(previousGroupWeek);
         styleWeekArrow(nextGroupWeek);
         updateGroupWeekNavigation(Calendar.getInstance());
@@ -1688,9 +1656,6 @@ public class MainActivity extends Activity {
                 .setInterpolator(new DecelerateInterpolator()).setDuration(220).start();
     }
 
-    private String cacheKey(String key) {
-        return key + "_" + scheduleGroup + "_week";
-    }
 
     private void showGroupDialog() {
         showGroupDialog(scheduleGroup, false);
@@ -3039,6 +3004,9 @@ public class MainActivity extends Activity {
             addGradesCard(notice);
         }
 
+        GradesCache reports = new GradesCache(this);
+        TextView saved = addSavedGradesButton(reports, false);
+
         if (!prefs.getBoolean("grades_login_hint_hidden", false)) {
             LinearLayout info = settingsCard();
             info.setOrientation(LinearLayout.VERTICAL);
@@ -3047,7 +3015,7 @@ public class MainActivity extends Activity {
             info.addView(gradesHintHeader("Вход в личный кабинет", "подсказка"));
 
             TextView note = new TextView(this);
-            note.setText("Если включить «Запомнить вход», после успешного входа приложение зашифрует логин и пароль и сохранит их на телефоне.");
+            note.setText(R.string.grades_remember_hint);
             note.setTextColor(textMuted);
             note.setTextSize(13);
             note.setLineSpacing(dp(2), 1.0f);
@@ -3120,7 +3088,12 @@ public class MainActivity extends Activity {
             forget.setVisibility(View.GONE);
             GradeAlerts.disable(this);
             store.endSession();
-            DekanatAccountStore.IO.execute(store::forget);
+            if (saved != null) saved.setVisibility(View.GONE);
+            gradesStudy.reset();
+            DekanatAccountStore.IO.execute(() -> {
+                reports.clear();
+                store.forget();
+            });
             clearDekanatSession(() -> {});
             addGradesMessage("Данные удалены", "Для следующего входа введи логин и пароль.");
         });
@@ -3184,12 +3157,14 @@ public class MainActivity extends Activity {
         int version = gradesNavigationVersion;
         boolean monitoring = !GradeAlerts.semester(this).isEmpty();
         DekanatAccountStore.IO.execute(() -> {
+            if (session != store.sessionRevision()) return;
+            GradesCache reports = new GradesCache(getApplicationContext());
             boolean authenticated = false;
             boolean sameAccount = account == null;
             if (account != null) {
                 if (account.remember) {
                     try {
-                        if (monitoring) {
+                        if (monitoring || reports.available()) {
                             try {
                                 DekanatLogin previous = store.read();
                                 sameAccount = previous != null && previous.login.equals(account.login);
@@ -3197,6 +3172,7 @@ public class MainActivity extends Activity {
                                 sameAccount = false;
                             }
                         }
+                        if (!sameAccount) reports.clear();
                         store.save(account);
                         authenticated = true;
                     } catch (Exception unavailable) {
@@ -3207,6 +3183,7 @@ public class MainActivity extends Activity {
                         });
                     }
                 } else {
+                    reports.clear();
                     store.forget();
                 }
             }
@@ -3221,6 +3198,20 @@ public class MainActivity extends Activity {
             }
             CookieManager.getInstance().flush();
         });
+    }
+
+    private TextView addSavedGradesButton(GradesCache reports, boolean resuming) {
+        if (!reports.available()) return null;
+        TextView saved = gradesSmallButton("Сохранённая статистика");
+        saved.setOnClickListener(v -> {
+            if (resuming) {
+                if (gradesLoginPhase != GradesLoginPhase.COOKIE) return;
+                failGradesLogin("");
+            }
+            gradesStudy.showSaved(ScheduleTheme.find(themeMode));
+        });
+        addGradesView(saved, 12);
+        return saved;
     }
 
     private void addCancelGradesLogin() {
@@ -3266,6 +3257,7 @@ public class MainActivity extends Activity {
 
         addGradesJournalStatusCard();
         if (!gradesJournalReady) {
+            if (gradesLoginPhase == GradesLoginPhase.COOKIE) addSavedGradesButton(new GradesCache(this), true);
             addCancelGradesLogin();
             attachGradesWebView(gradesJournalVisible ? dp(520) : dp(1));
             return;
@@ -3319,23 +3311,15 @@ public class MainActivity extends Activity {
         collect.setOnClickListener(v -> collectGradesFromJournal());
         actionsCard.addView(collect, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        LinearLayout study = new LinearLayout(this);
-        boolean stack = layout.stackLesson;
-        study.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         TextView stats = gradesSmallButton("Статистика за семестр");
         stats.setOnClickListener(v -> showGradeStudy(false));
         TextView alerts = gradesSmallButton("Новые оценки");
         alerts.setOnClickListener(v -> showGradeStudy(true));
-        study.addView(stats, new LinearLayout.LayoutParams(stack ? -1 : 0, -2, stack ? 0 : 1));
-        LinearLayout.LayoutParams notifyParams = new LinearLayout.LayoutParams(stack ? -1 : 0, -2, stack ? 0 : 1);
-        if (stack) notifyParams.topMargin = dp(8);
-        else notifyParams.setMarginStart(dp(8));
-        study.addView(alerts, notifyParams);
         gradesOpenJournalButton = gradesSmallButton(gradesJournalVisible ? "Закрыть журнал" : "Открыть журнал");
         gradesOpenJournalButton.setOnClickListener(v -> toggleGradesJournal(gradesOpenJournalButton));
         TextView relogin = gradesSmallButton("Войти заново");
         relogin.setOnClickListener(v -> resetDekanatLogin());
-        for (View action : new View[]{study, gradesOpenJournalButton, relogin}) {
+        for (View action : new View[]{stats, alerts, gradesOpenJournalButton, relogin}) {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
             params.topMargin = dp(8);
             actionsCard.addView(action, params);
@@ -3595,6 +3579,7 @@ public class MainActivity extends Activity {
     private void startManualDekanatLogin() {
         GradeAlerts.disable(this);
         dekanatStore().endSession();
+        DekanatAccountStore.IO.execute(() -> new GradesCache(getApplicationContext()).clear());
         dismissGradesKeyboard();
         cancelGradesLoginCallbacks();
         discardGradesWebView();
@@ -3620,6 +3605,7 @@ public class MainActivity extends Activity {
         gradesLoginNotice = "";
         clearGradesSelection();
         dekanatStore().endSession();
+        DekanatAccountStore.IO.execute(() -> new GradesCache(getApplicationContext()).clear());
         gradesLoginPhase = GradesLoginPhase.FORM;
         refreshGradesPanelContent();
         WebView resettingView = gradesWebView;
@@ -4746,7 +4732,7 @@ public class MainActivity extends Activity {
         teacherCatalogLoading = true;
         renderTeacherList(teacherSearchQuery);
         Context context = getApplicationContext();
-        String key = cacheKey(KEY_TEXT);
+        String group = scheduleGroup;
         catalogLoader.execute(() -> {
             TeacherCatalog loaded = null;
             try {
@@ -4756,7 +4742,7 @@ public class MainActivity extends Activity {
             }
             TeacherCatalog result = loaded;
             catalogOnWorker = result;
-            List<TeacherItem> items = buildTeacherItems(result, key);
+            List<TeacherItem> items = buildTeacherItems(result, group);
             main.post(() -> {
                 if (isDestroyed()) return;
                 teacherCatalogLoading = false;
@@ -4788,7 +4774,7 @@ public class MainActivity extends Activity {
         teacherDepartmentFailures.remove(id);
         renderTeacherList(teacherSearchQuery);
         Context context = getApplicationContext();
-        String key = cacheKey(KEY_TEXT);
+        String group = scheduleGroup;
         catalogLoader.execute(() -> {
             Map<String, String> roster = null;
             try {
@@ -4798,7 +4784,7 @@ public class MainActivity extends Activity {
             }
             if (roster != null) catalogOnWorker = catalogOnWorker.withDepartmentRoster(id, roster);
             TeacherCatalog result = catalogOnWorker;
-            List<TeacherItem> items = roster == null ? null : buildTeacherItems(result, key);
+            List<TeacherItem> items = roster == null ? null : buildTeacherItems(result, group);
             main.post(() -> {
                 if (isDestroyed()) return;
                 teacherDepartmentsLoading.remove(id);
@@ -4814,7 +4800,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    private List<TeacherItem> buildTeacherItems(TeacherCatalog catalog, String key) {
+    private List<TeacherItem> buildTeacherItems(TeacherCatalog catalog, String group) {
         List<TeacherItem> items = new ArrayList<>();
         if (catalog == null) {
             for (String[] item : TEACHERS_FROM_CHAT) {
@@ -4825,14 +4811,14 @@ public class MainActivity extends Activity {
                 items.add(new TeacherItem(item.id, item.name));
             }
         }
-        addTeachersFromCachedGroupSchedule(items, key);
+        addTeachersFromCachedGroupSchedule(items, group);
         java.text.Collator collation = java.text.Collator.getInstance(ru);
         java.util.Collections.sort(items, (left, right) -> collation.compare(left.name, right.name));
         return items;
     }
 
-    private void addTeachersFromCachedGroupSchedule(List<TeacherItem> result, String key) {
-        String cached = getSharedPreferences(PREFS, MODE_PRIVATE).getString(key, "");
+    private void addTeachersFromCachedGroupSchedule(List<TeacherItem> result, String group) {
+        String cached = ScheduleDataHelper.scheduleCache(this, group, ScheduleDataHelper.currentWeekKey()).text;
         if (cached == null || cached.trim().isEmpty()) return;
 
         Matcher matcher = Pattern.compile("(?im)(?:Преп\\.\\s*:?|Преподаватель:)\\s*([^\\n\\r]+)").matcher(cached);
@@ -5186,13 +5172,14 @@ public class MainActivity extends Activity {
             return;
         }
 
-        teacherSchedulePage = new EntitySchedulePage(groupLoader, ScheduleDataHelper.Directory.TEACHER,
+        teacherSchedulePage = new EntitySchedulePage(this, groupLoader, ScheduleDataHelper.Directory.TEACHER,
                 teacher.id, teacherStartWeek,
                 new EntitySchedulePage.Listener() {
                     @Override
                     public void onSchedule(String week, DirectoryLessons lessons) {
+                        int scroll = restoreTeacherScroll != 0 ? restoreTeacherScroll : teacherScroll.getScrollY();
                         showTeacherScheduleResult(teacher, lessons, week);
-                        restoreScroll(teacherScroll, restoreTeacherScroll);
+                        restoreScroll(teacherScroll, scroll);
                         restoreTeacherScroll = 0;
                     }
 
@@ -5327,16 +5314,10 @@ public class MainActivity extends Activity {
         hintParams.setMargins(0, dp(7), 0, dp(12));
         card.addView(hint, hintParams);
 
-        LinearLayout selectionBox = new LinearLayout(this);
-        selectionBox.setOrientation(LinearLayout.VERTICAL);
-        selectionBox.setPadding(dp(10), dp(10), dp(10), dp(10));
-        selectionBox.setBackground(pillBackground(greenSoft, border));
-        card.addView(selectionBox, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         gradesSelectedSemesterView = gradesSelectionTile("Семестр", selectedGradesSemester);
         gradesSelectedSemesterView.setOnClickListener(v -> chooseGradesOption(true));
-        selectionBox.addView(gradesSelectedSemesterView, new LinearLayout.LayoutParams(
+        card.addView(gradesSelectedSemesterView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         gradesSelectedWeekView = gradesSelectionTile("Неделя", selectedGradesWeek);
@@ -5344,7 +5325,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams weekParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         weekParams.setMargins(0, dp(8), 0, 0);
-        selectionBox.addView(gradesSelectedWeekView, weekParams);
+        card.addView(gradesSelectedWeekView, weekParams);
 
         gradesResetSelectionButton = gradesSmallButton("Сбросить выбор");
         gradesResetSelectionButton.setOnClickListener(v -> resetGradesSelection());
@@ -5359,10 +5340,15 @@ public class MainActivity extends Activity {
 
         addGradesCard(card);
     }
+
+    private String gradesPeriodLabel(String label, String value) {
+        String shown = value == null || value.trim().isEmpty() ? getString(R.string.grades_choose) : value.trim();
+        return getString(R.string.grades_period, label, shown);
+    }
+
     private TextView gradesSelectionTile(String label, String value) {
         TextView view = new TextView(this);
-        String shown = value == null || value.trim().isEmpty() ? "нажми, чтобы выбрать" : value.trim();
-        view.setText(label + "\n" + shown);
+        view.setText(gradesPeriodLabel(label, value));
         view.setTextColor(textMain);
         view.setTextSize(14);
         view.setTypeface(Typeface.DEFAULT_BOLD);
@@ -5381,15 +5367,11 @@ public class MainActivity extends Activity {
 
     private void refreshGradesSelectionViews() {
         if (gradesSelectedSemesterView != null) {
-            gradesSelectedSemesterView.setText("Семестр\n" + (selectedGradesSemester == null || selectedGradesSemester.trim().isEmpty()
-                    ? "нажми, чтобы выбрать"
-                    : selectedGradesSemester.trim()));
+            gradesSelectedSemesterView.setText(gradesPeriodLabel("Семестр", selectedGradesSemester));
         }
 
         if (gradesSelectedWeekView != null) {
-            gradesSelectedWeekView.setText("Неделя\n" + (selectedGradesWeek == null || selectedGradesWeek.trim().isEmpty()
-                    ? "нажми, чтобы выбрать"
-                    : selectedGradesWeek.trim()));
+            gradesSelectedWeekView.setText(gradesPeriodLabel("Неделя", selectedGradesWeek));
         }
 
         if (gradesSelectionStatusView != null) {
@@ -5447,7 +5429,7 @@ public class MainActivity extends Activity {
         addTeacherScheduleActionButtons(teacher);
 
         List<DaySchedule> days = groupScheduleForTeacher == null
-                ? splitDays(getSharedPreferences(PREFS, MODE_PRIVATE).getString(cacheKey(KEY_TEXT), ""))
+                ? splitDays(ScheduleDataHelper.scheduleCache(this, scheduleGroup, ScheduleDataHelper.currentWeekKey()).text)
                 : groupScheduleForTeacher.days;
         int found = 0;
 
@@ -5888,7 +5870,7 @@ public class MainActivity extends Activity {
 
     private String automaticGroupWeek(Calendar date) {
         String currentWeek = ScheduleDataHelper.weekKey(date, false);
-        String cached = ScheduleDataHelper.scheduleCache(this, scheduleGroup, true, currentWeek).text;
+        String cached = ScheduleDataHelper.scheduleCache(this, scheduleGroup, currentWeek).text;
         return weekChoice.resolve(date, currentWeek, cached, selectedSubgroup);
     }
 
@@ -6006,12 +5988,12 @@ public class MainActivity extends Activity {
         cancelGroupLoad();
         weekCourses = courses;
         String fetchedWeek = groupFetchWeek;
-        String cached = ScheduleDataHelper.scheduleCache(this, scheduleGroup, true, fetchedWeek).text;
+        String cached = ScheduleDataHelper.scheduleCache(this, scheduleGroup, fetchedWeek).text;
         ScheduleResult result = ScheduleResult.parse(todayString(), text);
         boolean unchanged = scheduleContentKey(cached).equals(scheduleContentKey(result.fullText));
         Calendar date = Calendar.getInstance();
         if (fetchedWeek.equals(ScheduleDataHelper.weekKey(date, false))) {
-            saveCache(result.displayDate, result.fullText);
+            saveCache(result.fullText);
         } else {
             ScheduleDataHelper.saveBrowsedWeek(this, scheduleGroup, fetchedWeek, result.fullText);
             if (fetchedWeek.equals(ScheduleDataHelper.nextWeekKey(date))) {
@@ -6166,24 +6148,25 @@ public class MainActivity extends Activity {
     }
 
     private void loadCachedSchedule() {
-        ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, scheduleGroup,
-                true, groupDisplayedWeek);
+        ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, scheduleGroup, groupDisplayedWeek);
         if (!saved.text.isEmpty()) {
             showSchedule(ScheduleResult.parse(saved.date, saved.text));
         }
     }
 
-    private void saveCache(String date, String text) {
-        ScheduleDataHelper.saveFetchedSchedule(this, scheduleGroup, date, text);
+    private void saveCache(String text) {
+        ScheduleDataHelper.saveFetchedSchedule(this, scheduleGroup, text);
         ScheduleWidgetProvider.updateAllWidgets(this);
     }
 
     private void showLoadFailure(String message) {
         setLoading(false);
-        ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, scheduleGroup,
-                true, groupDisplayedWeek);
+        ScheduleDataHelper.CachedSchedule saved = ScheduleDataHelper.scheduleCache(this, scheduleGroup, groupDisplayedWeek);
         if (!saved.text.isEmpty()) {
-            showSchedule(ScheduleResult.parse(saved.date, saved.text));
+            // The local snapshot is normally already visible. Preserve scrolling and expanded lessons.
+            if (currentResult == null || !currentResult.fullText.equals(saved.text)) {
+                renderScheduleKeepingPosition(ScheduleResult.parse(saved.date, saved.text));
+            }
             statusView.setText(saved.updated.isEmpty() ? "Из памяти телефона" : "Сохранено " + saved.updated);
             statusView.setContentDescription(message + " " + statusView.getText());
         } else {
@@ -6416,7 +6399,6 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
                                   String hours, TextView title) {
         if (label.isEmpty() || hours == null || hours.isEmpty() || !title.hasOnClickListeners()) return;
         String key = scheduleGroup + "/" + selectedSubgroup + "/" + date + "/" + hours + "/" + label;
-        UiIcons.end(time, R.drawable.ic_chevron_down, 14);
         time.setMinHeight(dp(40));
         time.setFocusable(true);
         UiIcons.press(time);
@@ -6444,7 +6426,6 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
                     details.addView(actions);
                 }
                 if (details != null) details.reveal(open, animate);
-                UiIcons.expanded(time, open);
                 time.setContentDescription((open ? "Свернуть пару" : "Раскрыть пару") + " · " + hours
                         + " · " + label);
             }
@@ -6499,7 +6480,6 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         String rowSubgroup = ScheduleDataHelper.extractSubgroupFromLine(label);
         String subgroup = rowSubgroup != null ? rowSubgroup
                 : scheduleGroup.equals(group) ? selectedSubgroup : SUBGROUP_ALL;
-        UiIcons.end(view, R.drawable.ic_chevron_right, 15);
         view.setContentDescription(label + ". Оставшиеся пары и курс в Пегасе");
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setMinHeight(dp(40));
@@ -6924,7 +6904,6 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         link.setPadding(chip ? dp(8) : 0, dp(4), dp(5), dp(4));
         if (chip && open != null) link.setBackground(pressSurface(greenSoft, Color.TRANSPARENT, greenDark));
         if (open != null) {
-            UiIcons.end(link, R.drawable.ic_chevron_right, 14);
             link.setOnClickListener(v -> open.run());
             UiIcons.press(link);
         }
@@ -8077,7 +8056,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         UiIcons.loading(refresh, true);
         refresh.setOnClickListener(v -> changeAuditoriumWeek(EntitySchedulePage.Action.REFRESH));
         LinearLayout content = auditoriumPanelContent;
-        auditoriumSchedulePage = new EntitySchedulePage(groupLoader, ScheduleDataHelper.Directory.ROOM,
+        auditoriumSchedulePage = new EntitySchedulePage(this, groupLoader, ScheduleDataHelper.Directory.ROOM,
                 auditoriumId, week,
                 new EntitySchedulePage.Listener() {
                     @Override
@@ -8116,6 +8095,11 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
     }
 
     private void renderAuditoriumSchedule(LinearLayout content, DirectoryLessons lessons, String week) {
+        if (content.getChildAt(0) instanceof ListView) {
+            ListView previous = (ListView) content.getChildAt(0);
+            restoreRoomPosition = previous.getFirstVisiblePosition();
+            restoreRoomOffset = previous.getChildCount() == 0 ? 0 : previous.getChildAt(0).getTop();
+        }
         content.removeAllViews();
         if (lessons.total == 0) {
             addAuditoriumMessage(content, "Пар нет", week + "\nВ эту неделю аудитория свободна по расписанию БелГУ.");

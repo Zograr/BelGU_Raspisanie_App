@@ -43,7 +43,7 @@ final class WidgetSchedule {
         String group = ScheduleDataHelper.group(context);
         return read(Calendar.getInstance(), group, ScheduleDataHelper.subgroup(context),
                 ScheduleDataHelper.autoUpdateText(context),
-                week -> ScheduleDataHelper.scheduleCache(context, group, true, week));
+                week -> ScheduleDataHelper.scheduleCache(context, group, week));
     }
 
     static WidgetSchedule read(Calendar now, String group, String subgroup, String autoUpdate, Cache cache) {

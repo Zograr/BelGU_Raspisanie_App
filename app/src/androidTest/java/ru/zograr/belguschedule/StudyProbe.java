@@ -14,7 +14,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Instrumented WebView checks with no server requests, accounts or stored journal data. */
+/** Offline Android checks using only synthetic schedules and a local WebView journal fixture. */
 public final class StudyProbe extends Instrumentation {
     private static final String JOURNAL =
             "<!doctype html><meta charset=utf-8>"
@@ -41,11 +41,15 @@ public final class StudyProbe extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            scan(false);
-            scan(true);
+            new OfflineProbe(this).run();
+            GradesReport all = scan(false, null, 3);
+            GradesReport partial = scan(true, null, 3);
+            GradesReport resumed = scan(false, partial, 1);
+            require(resumed.weeks.size() == 1 && resumed.stats("").missed == 1, "Only the missing week");
+            require(scan(false, all, 0).weeks.isEmpty(), "Repeated an already completed scan");
             cancel();
             deadlines();
-            result.putString("stream", "PASS: semesters, delayed table, stale table, cancellation, deadlines");
+            result.putString("stream", "PASS: offline weeks, protected grades, incremental scan, delayed and stale tables, cancellation, deadlines");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {
             result.putString("stream", android.util.Log.getStackTraceString(failure));
@@ -69,24 +73,31 @@ public final class StudyProbe extends Instrumentation {
         return browser;
     }
 
-    private void scan(boolean stale) throws Exception {
+    private GradesReport scan(boolean stale, GradesReport known, int planned) throws Exception {
+        AtomicBoolean plan = new AtomicBoolean(false);
         ArrayBlockingQueue<GradesReport> result = new ArrayBlockingQueue<>(1);
         GradesScanner scanner = new GradesScanner("3", false, 0, new GradesScanner.Listener() {
-            @Override public void progress(int read, int total) {}
+            @Override public void progress(int read, int total) { plan.set(total == planned); }
             @Override public void finished(GradesReport report, int expected, GradesScanner.Result state) {
                 if (expected == 3 && state == (stale ? GradesScanner.Result.PARTIAL : GradesScanner.Result.OK)) {
                     result.add(report);
-                } else result.add(new GradesReport());
+                } else {
+                    plan.set(false);
+                    result.add(new GradesReport());
+                }
             }
         });
+        scanner.reuse(known);
         runOnMainSync(() -> scanner.read(journal(stale)));
         GradesReport report = result.poll(25, TimeUnit.SECONDS);
         if (report == null) runOnMainSync(scanner::cancel);
-        require(report != null, "Journal timeout");
+        require(report != null && plan.get(), "Journal timeout or incorrect number of reads");
+        if (known != null) return report;
         GradesReport.Stats all = report.stats("");
         require(all.count == (stale ? 2 : 3) && all.average() == 4, "Wrong weeks or marks: " + all.count);
         require(all.missed == (stale ? 0 : 1), "Wrong attendance");
         require(all.points.get(0).mean == 3 && all.points.get(all.count - 1).mean == 5, "Week order");
+        return report;
     }
 
     private void cancel() throws Exception {

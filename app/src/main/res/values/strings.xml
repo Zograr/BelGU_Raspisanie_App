@@ -23,9 +23,9 @@
     <string name="widget_today">Сегодня</string>
     <string name="widget_date_placeholder" translatable="false">--.--</string>
     <string name="widget_updated">обновлено</string>
-    <string name="study_dates">%1$s%2$s – %3$s</string>
-    <string name="study_checked">Проверено %1$s</string>
-    <string name="session_passed">Сдано · %1$d\u00a0из\u00a0%2$d</string>
+    <string name="grades_remember_hint">С галочкой «Запомнить вход» приложение зашифрует логин, пароль и статистику на телефоне. Отчёт можно открыть без сети. Если удалить сохранённый вход, отчёт тоже удалится.</string>
+    <string name="grades_period">%1$s\n%2$s</string>
+    <string name="grades_choose">Нажми, чтобы выбрать</string>
     <string name="grades_previous">%1$s\nПоказаны данные предыдущей проверки.</string>
     <string name="grades_detail">%1$s\n%2$s</string>
 </resources>

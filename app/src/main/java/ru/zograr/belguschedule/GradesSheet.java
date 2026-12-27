@@ -16,11 +16,13 @@ import java.util.Locale;
 final class GradesSheet extends StudySheet {
     interface Source {
         void load(GradesSheet sheet);
+        default void resume(GradesSheet sheet) { load(sheet); }
         void cancel();
     }
     private final Source source;
     private static final Locale RU = new Locale("ru");
     private final TextView hint;
+    private final TextView resume;
     private final ImageButton refresh;
     private final LinearLayout details;
     private final ProgressBar loading;
@@ -32,7 +34,7 @@ final class GradesSheet extends StudySheet {
     GradesSheet(Activity host, ScheduleTheme colors, String semester, Source source) {
         super(host, colors, "Статистика");
         this.source = source;
-        refresh = icon(R.drawable.ic_refresh, "Обновить статистику", () -> source.load(this));
+        refresh = icon(R.drawable.ic_refresh, "Обновить все недели", () -> source.load(this));
         if (source != null) header.addView(refresh, 1, square());
         TextView status = text(GradesWeek.termLabel(semester), 15, colors.accentText, true);
         body.addView(status, gap(5));
@@ -43,6 +45,9 @@ final class GradesSheet extends StudySheet {
         loading.setProgressTintList(ColorStateList.valueOf(colors.accentText));
         loading.setIndeterminateTintList(ColorStateList.valueOf(colors.accentText));
         body.addView(loading, gap(6));
+        resume = action("Дочитать пропущенные недели", false, () -> source.resume(this));
+        resume.setVisibility(View.GONE);
+        if (source != null) body.addView(resume, gap(8));
         details = column();
         body.addView(details, gap(0));
     }
@@ -52,7 +57,13 @@ final class GradesSheet extends StudySheet {
         super.onStop();
     }
 
+    void readingSaved() {
+        progress(0, 0);
+        hint.setText("Открываю статистику…");
+    }
+
     void progress(int read, int total) {
+        resume.setVisibility(View.GONE);
         boolean busy = read < total || total == 0;
         loading.setVisibility(busy ? View.VISIBLE : View.GONE);
         refresh.setEnabled(!busy);
@@ -73,6 +84,8 @@ final class GradesSheet extends StudySheet {
         refresh.setEnabled(true);
         refresh.setTag(false);
         UiIcons.loading(refresh, false);
+        resume.setVisibility(source != null && !report.weeks.isEmpty() && expected > report.weeks.size()
+                ? View.VISIBLE : View.GONE);
         if (report.weeks.isEmpty()) {
             hint.setText(data == null ? message : host.getString(R.string.grades_previous, message));
             return;
@@ -111,7 +124,6 @@ final class GradesSheet extends StudySheet {
             GradesReport.Stats one = data.stats(name);
             LinearLayout row = card(subject.equals(name));
             TextView title = text(name + "   ·   " + score(one.average()), 15, colors.text, true);
-            UiIcons.end(title, R.drawable.ic_chevron_right, 16);
             row.addView(title);
             row.addView(note(metrics("Оценок", one.count, "Пропусков", one.missed)), gap(4));
             row.setFocusable(true);

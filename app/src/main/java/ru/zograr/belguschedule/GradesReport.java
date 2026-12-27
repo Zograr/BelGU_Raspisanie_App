@@ -43,6 +43,17 @@ final class GradesReport {
             absent = missed;
             closed = missed && GradesMark.closedAbsence(text);
         }
+
+        // Rehydrate normalized marks without feeding them back through the website's token grammar.
+        Row(String date, String slot, String subject, List<String> marks, boolean absent, boolean closed) {
+            this.date = date;
+            this.slot = slot;
+            this.subject = subject;
+            this.key = normalize(subject);
+            this.marks = marks;
+            this.absent = absent;
+            this.closed = closed;
+        }
     }
 
     private static String normalize(String text) {
