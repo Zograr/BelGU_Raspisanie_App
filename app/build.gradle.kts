@@ -10,7 +10,7 @@ android {
         applicationId = "ru.zograr.belguschedule"
         minSdk = 23
         targetSdk = 35
-        versionCode = 123
+        versionCode = 124
         versionName = "1.22.1"
         testInstrumentationRunner = "ru.zograr.belguschedule.StudyProbe"
     }

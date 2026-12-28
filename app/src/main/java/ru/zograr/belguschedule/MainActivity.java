@@ -6317,7 +6317,7 @@ public class MainActivity extends Activity {
     // Keep the entire clock tappable without changing the original time used by the subject and cache.
     private CharSequence lessonClock(String hours, String pause) {
         if (pause.isEmpty()) return hours;
-        SpannableString label = new SpannableString(hours + "\nПерерыв " + pause);
+        SpannableString label = new SpannableString(hours + (layout.splitTabs ? "\n5 мин " : "\nПерерыв ") + pause);
         int from = hours.length() + 1;
         label.setSpan(new RelativeSizeSpan(.83f), from, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         label.setSpan(new ForegroundColorSpan(greenDark), from, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

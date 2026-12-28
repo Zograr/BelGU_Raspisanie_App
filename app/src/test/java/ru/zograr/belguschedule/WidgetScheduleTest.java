@@ -68,6 +68,26 @@ public class WidgetScheduleTest {
         assertEquals("8:30 - 10:05", schedule.pair.time);
     }
 
+    @Test public void assessmentTimesAreKeptWithoutBreaksUntilTheNextLecture() {
+        String session = "28.12.2026 Понедельник\n"
+                + "3 пара 12:20 - 13:05\nконс. Сети\nАуд.: 12-2 корпус 12\n"
+                + "3 пара 13:10 - 14:45\nзач. Право\n"
+                + "4 пара 15:00 - 17:30\nэкз. Физика\n"
+                + "5 пара 17:30 - 19:05\nлек. Математика";
+        WidgetSchedule next = snapshot(27, 21, "all", MONDAY, session);
+        assertEquals("12:20 - 13:05", next.pair.time);
+        assertEquals("12-2 корпус 12", next.pair.place);
+        assertEquals("", next.pair.breakTime);
+        for (int i = 0; i < 3; i++) assertEquals("", next.pairs.get(i).breakTime);
+        assertEquals("18:15–18:20", next.pairs.get(3).breakTime);
+        assertEquals("", snapshot(28, 14, "all", MONDAY, session).pair.breakTime);
+        WidgetSchedule exam = snapshot(28, 16, "all", MONDAY, session);
+        assertEquals("15:00 - 17:30", exam.pair.time);
+        assertEquals("Сейчас идёт", exam.pair.status);
+        assertEquals("", exam.pair.breakTime);
+        assertEquals("18:15–18:20", snapshot(28, 18, "all", MONDAY, session).pair.breakTime);
+    }
+
     @Test public void noCurrentLessonDoesNotSkipLaterDaysOfThisWeek() {
         WidgetSchedule schedule = snapshot(22, 9, "all", MONDAY
                 + "\n23.12.2026 Среда\n1 пара 8:30 - 10:05\nлек. Математика", NEXT_MONDAY);

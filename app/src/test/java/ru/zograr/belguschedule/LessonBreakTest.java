@@ -17,21 +17,24 @@ public class LessonBreakTest {
         assertEquals("11:00–11:05", LessonBreak.time(615, 710, "пр.з. Сети"));
         assertEquals("11:25–11:30", ScheduleDataHelper.parsePair("2 пара • 10:40 – 12:15\nлаб. Физика").breakTime);
         assertEquals("17:45–17:50", pause("сем. Сети"));
-        assertEquals("18:45–18:50", ScheduleDataHelper.parsePair("Пара • 18:00 - 21:55\nэкз. Базы данных").breakTime);
+        assertEquals("18:45–18:50", ScheduleDataHelper.parsePair("Пара • 18:00 - 21:55\nлек. Базы данных").breakTime);
         assertEquals("0:00–0:05", LessonBreak.time(23 * 60 + 15, 50, "Практика"));
         assertEquals("23:58–0:03", LessonBreak.time(23 * 60 + 13, 45, "Практика"));
     }
 
-    @Test public void skipsConsultationsAndCreditsBeforeAndAfterFormatting() {
+    @Test public void skipsConsultationsCreditsAndExamsBeforeAndAfterFormatting() {
         for (String kind : Arrays.asList("конс.", "КОНС", "Консультация", "консультации", "консульт.",
                 "зач.", "зачёт", "Зачет", "ЗАЧЁТ •", "диф. зач.", "дифф.зачёт", "дифф зачет",
-                "Дифференцированный зачёт", "Дифф. зачёт •", "(п/г 2) конс.", "1 подгруппа • зачёт")) {
+                "Дифференцированный зачёт", "Дифф. зачёт •", "(п/г 2) конс.", "1 подгруппа • зачёт",
+                "экз.", "ЭКЗ", "Экзамен", "Экзамен •", "(п/г 2) экз.", "1 подгруппа • Экзамен",
+                "Госэкзамен", "гос. экз.", "Государственный экзамен", "Квалификационный экзамен")) {
             String label = kind + " Сети";
             assertEquals(kind, "", LessonBreak.time(510, 605, label));
             assertEquals(kind, "", pause(label));
         }
         for (String lesson : Arrays.asList("Лекция • Консультация клиентов", "Конституционное право",
-                "Зачисление средств", "пр.з. Подготовка к зачёту", "экз. Физика", "лаб. (п/г 1) Сети")) {
+                "Зачисление средств", "пр.з. Подготовка к зачёту", "лек. Экзамен по физике",
+                "Экзотические растения", "Экзаменационные задания", "лаб. (п/г 1) Сети")) {
             assertEquals(lesson, "17:45–17:50", pause(lesson));
         }
     }
