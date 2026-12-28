@@ -121,10 +121,10 @@ class ScheduleDataHelper {
         PairInfo chosen = current != null ? current : firstFuture;
         if (chosen == null) {
             if (last == null) return new WidgetPair("Нет данных", "Нет времени", "Обнови расписание", "", updatedText(updated));
-            return new WidgetPair("Пары закончились", last.time, last.lesson, last.place, updatedText(updated));
+            return new WidgetPair("Пары закончились", last, updatedText(updated));
         }
         String status = current != null ? "Сейчас идёт" : "Следующая пара";
-        return new WidgetPair(status, chosen.time, chosen.lesson, chosen.place, updatedText(updated));
+        return new WidgetPair(status, chosen, updatedText(updated));
     }
 
     // A pair ends at its published end time. Adjacent pairs cannot both be active.
@@ -722,21 +722,24 @@ class ScheduleDataHelper {
             time = head[1].trim();
         }
 
-        String lesson = "Пара";
+        String lesson = "";
         String place = "Аудитория не указана";
+        List<String> lines = new ArrayList<>(parts.length);
 
         for (int i = 1; i < parts.length; i++) {
-            String pretty = prettifyLessonLine(parts[i]);
+            String line = parts[i].trim();
+            if (line.isEmpty()) continue;
+            lines.add(line);
+            String pretty = prettifyLessonLine(line);
             if (pretty.startsWith("Аудитория:")) {
                 place = presentRoom(pretty.replaceFirst("(?i)^Аудитория:\\s*", ""));
                 if (isHorkinaPlace(place)) place = "Хоркина";
-            } else if (!pretty.startsWith("Преподаватель:") && lesson.equals("Пара")) {
+            } else if (!pretty.startsWith("Преподаватель:") && lesson.isEmpty()) {
                 lesson = pretty;
             }
         }
 
-        int[] range = lessonTime(time);
-        return new PairInfo(pairName, time, lesson, place, range == null ? -1 : range[0], range == null ? -1 : range[1]);
+        return new PairInfo(pairName, time, lesson, place, lines);
     }
 
     static String prettifyLessonLine(String line) {
@@ -823,21 +826,27 @@ class ScheduleDataHelper {
         }
     }
 
-    static class PairInfo {
+    /** A single parsed slot shared by the timetable, directory cards and widgets. */
+    static final class PairInfo {
         final String pairName;
         final String time;
+        final String breakTime;
         final String lesson;
         final String place;
+        final List<String> lines;
         final int start;
         final int end;
 
-        PairInfo(String pairName, String time, String lesson, String place, int start, int end) {
+        PairInfo(String pairName, String time, String lesson, String place, List<String> lines) {
             this.pairName = pairName;
             this.time = time;
             this.lesson = lesson;
             this.place = place;
-            this.start = start;
-            this.end = end;
+            this.lines = lines;
+            int[] range = lessonTime(time);
+            this.start = range == null ? -1 : range[0];
+            this.end = range == null ? -1 : range[1];
+            this.breakTime = LessonBreak.time(start, end, lesson);
         }
 
         boolean hasTime() {
@@ -848,13 +857,23 @@ class ScheduleDataHelper {
     static class WidgetPair {
         final String status;
         final String time;
+        final String breakTime;
         final String lesson;
         final String place;
         final String updated;
 
+        WidgetPair(String status, PairInfo pair, String updated) {
+            this(status, pair.time, pair.lesson, pair.place, updated, pair.breakTime);
+        }
+
         WidgetPair(String status, String time, String lesson, String place, String updated) {
+            this(status, time, lesson, place, updated, "");
+        }
+
+        private WidgetPair(String status, String time, String lesson, String place, String updated, String breakTime) {
             this.status = status;
             this.time = time;
+            this.breakTime = breakTime;
             this.lesson = lesson;
             this.place = place;
             this.updated = updated;

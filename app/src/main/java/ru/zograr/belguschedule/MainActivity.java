@@ -1,6 +1,7 @@
 package ru.zograr.belguschedule;
 
 import ru.zograr.belguschedule.ScheduleDataHelper.DaySchedule;
+import ru.zograr.belguschedule.ScheduleDataHelper.PairInfo;
 
 import static ru.zograr.belguschedule.GradeJournal.buildApplyGradesPeriodScript;
 import static ru.zograr.belguschedule.GradeJournal.buildGetSemesterOptionsScript;
@@ -13,6 +14,7 @@ import static ru.zograr.belguschedule.GradeJournal.jsQuote;
 import static ru.zograr.belguschedule.GradeJournal.readGradesJsonArray;
 import static ru.zograr.belguschedule.GradeJournal.rowsMatchGradesWeek;
 import static ru.zograr.belguschedule.ScheduleDataHelper.cleanupSection;
+import static ru.zograr.belguschedule.ScheduleDataHelper.parsePair;
 import static ru.zograr.belguschedule.ScheduleDataHelper.prettifyLessonLine;
 import static ru.zograr.belguschedule.ScheduleDataHelper.splitDays;
 
@@ -45,7 +47,11 @@ import android.os.ParcelFileDescriptor;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -5450,7 +5456,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean pairIncludesTeacher(String pair, String lookupKey) {
-        for (String line : parsePairCard(pair).lines) {
+        for (String line : parsePair(pair).lines) {
             String pretty = prettifyLessonLine(line);
             if (!pretty.startsWith("Преподаватель:")) continue;
             String name = teacherLookupKey(pretty.substring("Преподаватель:".length()));
@@ -5554,7 +5560,7 @@ public class MainActivity extends Activity {
     }
 
     private void addTeacherSchedulePairCard(LinearLayout parent, String pair, String date) {
-        ParsedPair parsed = parsePairCard(pair);
+        PairInfo parsed = parsePair(pair);
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -5577,7 +5583,7 @@ public class MainActivity extends Activity {
         top.addView(typeChip);
 
         TextView timeView = new TextView(this);
-        timeView.setText(parsed.time == null || parsed.time.isEmpty() ? parsed.pairName : parsed.time);
+        timeView.setText(lessonClock(parsed.time.isEmpty() ? parsed.pairName : parsed.time, parsed.breakTime));
         timeView.setTextColor(textMain);
         timeView.setTextSize(14);
         timeView.setTypeface(Typeface.DEFAULT_BOLD);
@@ -5588,7 +5594,7 @@ public class MainActivity extends Activity {
 
         TextView subjectView = new TextView(this);
         subjectView.setText(teacherSubject(parsed));
-        bindSubject(subjectView, extractLessonTitle(parsed), date, parsed.time, scheduleGroup);
+        bindSubject(subjectView, parsed.lesson, date, parsed.time, scheduleGroup);
         subjectView.setTextColor(textMain);
         subjectView.setTextSize(15);
         subjectView.setTypeface(Typeface.DEFAULT_BOLD);
@@ -5632,7 +5638,7 @@ public class MainActivity extends Activity {
         parent.addView(card, params);
     }
 
-    private String teacherLessonShortType(ParsedPair parsed) {
+    private String teacherLessonShortType(PairInfo parsed) {
         String all = pairAllText(parsed).toLowerCase(ru);
         if (all.contains("дифф") || all.contains("диф.зач")) return "дифф.зач.";
         if (all.matches("(?s).*\\bзач\\.?\\b.*")) return "зач.";
@@ -5642,7 +5648,7 @@ public class MainActivity extends Activity {
         return "пара";
     }
 
-    private String teacherSubject(ParsedPair parsed) {
+    private String teacherSubject(PairInfo parsed) {
         for (String line : parsed.lines) {
             String pretty = prettifyLessonLine(line);
             if (pretty.startsWith("Аудитория:") || pretty.startsWith("Преподаватель:")) continue;
@@ -5662,7 +5668,7 @@ public class MainActivity extends Activity {
         return "Предмет не указан";
     }
 
-    private String teacherGroup(ParsedPair parsed) {
+    private String teacherGroup(PairInfo parsed) {
         Matcher matcher = Pattern.compile("(?i)гр\\.?\\s*(\\d+)").matcher(pairAllText(parsed));
         if (matcher.find()) return "Группа " + matcher.group(1);
         return "";
@@ -5670,7 +5676,7 @@ public class MainActivity extends Activity {
 
     private static final Pattern LESSON_GROUP = Pattern.compile("(?iu)(?:^|\\s)гр(?:уппа)?\\.?\\s*№?\\s*(\\d{4,12})(?!\\d)");
 
-    private void addLessonGroupLinks(LinearLayout card, ParsedPair parsed) {
+    private void addLessonGroupLinks(LinearLayout card, PairInfo parsed) {
         Set<String> groups = new LinkedHashSet<>();
         Matcher matcher = LESSON_GROUP.matcher(pairAllText(parsed));
         while (matcher.find()) groups.add(matcher.group(1));
@@ -5680,7 +5686,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String teacherPlace(ParsedPair parsed) {
+    private String teacherPlace(PairInfo parsed) {
         String place = shortPlaceTitle(parsed);
         if (!place.isEmpty()) return "Аудитория/корпус: " + place;
 
@@ -5694,7 +5700,7 @@ public class MainActivity extends Activity {
         return "";
     }
 
-    private String pairAllText(ParsedPair parsed) {
+    private String pairAllText(PairInfo parsed) {
         StringBuilder builder = new StringBuilder();
         builder.append(parsed.pairName == null ? "" : parsed.pairName).append(" ");
         builder.append(parsed.time == null ? "" : parsed.time).append(" ");
@@ -6244,7 +6250,7 @@ public class MainActivity extends Activity {
     }
 
     private void addWeekLesson(LinearLayout parent, String pairText, DaySchedule day, boolean teacherSchedule) {
-        ParsedPair parsed = parsePairCard(pairText);
+        PairInfo parsed = parsePair(pairText);
         boolean current = day.isToday && isCurrentPair(parsed);
         addDivider(parent, 8);
         LinearLayout row = new LinearLayout(this);
@@ -6265,13 +6271,14 @@ public class MainActivity extends Activity {
         index.setBackground(buttonBackground(current ? green : greenSoft, Color.TRANSPARENT));
         top.addView(index);
 
-        String name = teacherSchedule ? teacherSubject(parsed) : extractLessonTitle(parsed);
+        String name = teacherSchedule ? teacherSubject(parsed) : parsed.lesson;
         TextView subject = scheduleText(name.isEmpty() ? "Пара" : name, 14, textMain, true);
         if (teacherSchedule) bindDirectorySubject(subject, parsed, day.displayDate);
         else bindSubject(subject, name, day.displayDate, parsed.time, scheduleGroup);
 
-        String hours = parsed.time == null ? "" : parsed.time.replace(" - ", "–");
-        TextView time = scheduleText(hours, 13, current ? greenDark : textMuted, true);
+        String hours = parsed.time.replace(" - ", "–");
+        TextView time = scheduleText("", 13, current ? greenDark : textMuted, true);
+        time.setText(lessonClock(current && !layout.stackLesson ? hours + "\nСейчас" : hours, parsed.breakTime));
         time.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         time.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         if (layout.stackLesson) {
@@ -6287,7 +6294,6 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, -2, 1);
             titleParams.setMargins(dp(8), 0, dp(8), 0);
             top.addView(subject, titleParams);
-            if (current) time.setText(hours + "\nСейчас");
             top.addView(time);
         }
         if (teacherSchedule) {
@@ -6304,22 +6310,21 @@ public class MainActivity extends Activity {
         }
     }
 
-    private boolean isCurrentPair(ParsedPair parsed) {
-        int[] range = parsed == null ? null : ScheduleDataHelper.lessonTime(parsed.time);
-        return range != null && ScheduleDataHelper.isInProgress(range[0], range[1], ScheduleDataHelper.minutesNow());
+    private boolean isCurrentPair(PairInfo parsed) {
+        return ScheduleDataHelper.isInProgress(parsed.start, parsed.end, ScheduleDataHelper.minutesNow());
     }
 
-private String extractLessonTitle(ParsedPair parsed) {
-    for (String line : parsed.lines) {
-        String pretty = prettifyLessonLine(line);
-        if (!pretty.startsWith("Аудитория:") && !pretty.startsWith("Преподаватель:") && isLessonLine(pretty)) {
-            return pretty;
-        }
+    // Keep the entire clock tappable without changing the original time used by the subject and cache.
+    private CharSequence lessonClock(String hours, String pause) {
+        if (pause.isEmpty()) return hours;
+        SpannableString label = new SpannableString(hours + "\nПерерыв " + pause);
+        int from = hours.length() + 1;
+        label.setSpan(new RelativeSizeSpan(.83f), from, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        label.setSpan(new ForegroundColorSpan(greenDark), from, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return label;
     }
-    return "";
-}
 
-private String shortPlaceTitle(ParsedPair parsed) {
+private String shortPlaceTitle(PairInfo parsed) {
     for (String line : parsed.lines) {
         String pretty = prettifyLessonLine(line);
         if (pretty.startsWith("Аудитория:")) {
@@ -6335,7 +6340,7 @@ private String shortPlaceTitle(ParsedPair parsed) {
 }
 
 private void addCompactPairCard(LinearLayout parent, String pairText, String date) {
-    ParsedPair parsed = parsePairCard(pairText);
+    PairInfo parsed = parsePair(pairText);
     boolean currentPair = isCurrentPair(parsed);
 
     LinearLayout item = new LinearLayout(this);
@@ -6351,7 +6356,8 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
     item.addView(head);
 
     TextView pairChip = new TextView(this);
-    pairChip.setText(currentPair ? parsed.pairName + " • сейчас" : parsed.pairName);
+    pairChip.setText(parsed.pairName + (currentPair ? (layout.stackLesson ? "\nСейчас" : " • сейчас") : ""));
+    pairChip.setGravity(Gravity.CENTER);
     pairChip.setTextColor(currentPair ? Color.WHITE : greenDark);
     pairChip.setTextSize(13);
     pairChip.setTypeface(Typeface.DEFAULT_BOLD);
@@ -6360,17 +6366,17 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
     head.addView(pairChip);
 
     TextView timeView = new TextView(this);
-    timeView.setText(parsed.time);
+    timeView.setText(lessonClock(parsed.time.replace(" - ", "–"), parsed.breakTime));
     timeView.setTextColor(textMain);
     timeView.setTextSize(15);
     timeView.setTypeface(Typeface.DEFAULT_BOLD);
-    timeView.setGravity(Gravity.END);
+    timeView.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
     LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
     timeParams.setMargins(dp(10), 0, 0, 0);
     head.addView(timeView, timeParams);
 
-    String lessonLine = extractLessonTitle(parsed);
+    String lessonLine = parsed.lesson;
 
     TextView lessonView = new TextView(this);
     if (!lessonLine.isEmpty()) {
@@ -6426,7 +6432,8 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
                     details.addView(actions);
                 }
                 if (details != null) details.reveal(open, animate);
-                time.setContentDescription((open ? "Свернуть пару" : "Раскрыть пару") + " · " + hours
+                time.setContentDescription((open ? "Свернуть пару" : "Раскрыть пару") + " · "
+                        + time.getText().toString().replace("\n", " · ")
                         + " · " + label);
             }
             @Override public void onClick(View view) {
@@ -6462,7 +6469,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         }
     }
 
-    private void bindDirectorySubject(TextView view, ParsedPair pair, String date) {
+    private void bindDirectorySubject(TextView view, PairInfo pair, String date) {
         Matcher groups = LESSON_GROUP.matcher(pairAllText(pair));
         if (!groups.find()) return;
         String group = groups.group(1);
@@ -6748,7 +6755,9 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
                 LinearLayout row = column();
                 row.setPadding(dp(11), dp(8), dp(11), dp(8));
                 row.setBackground(cardBackground(cardSurface));
-                row.addView(text(day + "  ·  " + time, 14, textMain, true));
+                TextView clock = text("", 14, textMain, true);
+                clock.setText(lessonClock(day + "  ·  " + time, LessonBreak.time(lesson.start, lesson.end, lesson.label)));
+                row.addView(clock);
                 String place = shortRoom(lesson.place);
                 row.addView(text(lesson.kind + (place.isEmpty() ? "" : "  ·  " + place), 13, textMuted, false));
                 parent.addView(row, spaced(6));
@@ -6812,7 +6821,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         }
     }
 
-    private void addGroupLessonLinks(LinearLayout card, ParsedPair parsed, boolean compactWeek) {
+    private void addGroupLessonLinks(LinearLayout card, PairInfo parsed, boolean compactWeek) {
         LinearLayout teachers = new LinearLayout(this);
         teachers.setOrientation(LinearLayout.VERTICAL);
         LinearLayout rooms = new LinearLayout(this);
@@ -6964,29 +6973,6 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
             return building.replaceAll("\\s+", " ").trim();
         }
         return value;
-    }
-
-    private ParsedPair parsePairCard(String text) {
-        String[] parts = text.split("\\n");
-        String first = parts.length > 0 ? parts[0].trim() : "Пара";
-        String pairName = first;
-        String time = "";
-        if (first.contains("•")) {
-            String[] head = first.split("•", 2);
-            pairName = head[0].trim();
-            time = head[1].trim();
-        }
-        List<String> lines = new ArrayList<>();
-        for (int i = 1; i < parts.length; i++) {
-            String line = parts[i].trim();
-            if (!line.isEmpty()) lines.add(line);
-        }
-        return new ParsedPair(pairName, time, lines);
-    }
-
-    private boolean isLessonLine(String line) {
-        return line.startsWith("Лекция") || line.startsWith("Практика") || line.startsWith("Лабораторная") || line.startsWith("Зачёт") || line.startsWith("Дифф. зачёт") ||
-                (!line.startsWith("Преподаватель:") && !line.startsWith("Аудитория:"));
     }
 
     private LinearLayout addMessageCard(LinearLayout page, String title, String message) {
@@ -8171,9 +8157,9 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         }
 
         void bind(String pair, String date) {
-            ParsedPair parsed = parsePairCard(pair);
+            PairInfo parsed = parsePair(pair);
             type.setText(teacherLessonShortType(parsed));
-            time.setText(parsed.time.isEmpty() ? parsed.pairName : parsed.time);
+            time.setText(lessonClock(parsed.time.isEmpty() ? parsed.pairName : parsed.time, parsed.breakTime));
             subject.setOnClickListener(null);
             UiIcons.end(subject, 0, 0);
             subject.setClickable(false);
@@ -8189,7 +8175,7 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         }
     }
 
-    private String auditoriumTeacher(ParsedPair parsed) {
+    private String auditoriumTeacher(PairInfo parsed) {
         for (String line : parsed.lines) {
             String pretty = prettifyLessonLine(line);
             if (pretty.startsWith("Преподаватель:")) {
@@ -8373,15 +8359,4 @@ private void addCompactPairCard(LinearLayout parent, String pairText, String dat
         }
     }
 
-    private static class ParsedPair {
-        final String pairName;
-        final String time;
-        final List<String> lines;
-
-        ParsedPair(String pairName, String time, List<String> lines) {
-            this.pairName = pairName;
-            this.time = time;
-            this.lines = lines;
-        }
-    }
 }

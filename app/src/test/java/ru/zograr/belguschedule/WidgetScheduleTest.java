@@ -50,6 +50,8 @@ public class WidgetScheduleTest {
         assertEquals("Понедельник", schedule.title);
         assertEquals("28.12.2026", schedule.date);
         assertEquals("Понедельник, 28.12", schedule.pair.status);
+        assertEquals("9:15–9:20", schedule.pair.breakTime);
+        assertEquals(schedule.pairs.get(0).breakTime, schedule.pair.breakTime);
         assertEquals("28.12", schedule.status(false));
         assertEquals("8:30 - 10:05", schedule.pair.time);
         assertEquals(schedule.pair.lesson, schedule.pairs.get(0).lesson);
@@ -61,6 +63,7 @@ public class WidgetScheduleTest {
         WidgetSchedule schedule = snapshot(28, 9, "2", MONDAY, NEXT_MONDAY);
         assertEquals(Arrays.asList(NEXT), reads);
         assertEquals("Сейчас идёт", schedule.pair.status);
+        assertEquals("9:15–9:20", schedule.pair.breakTime);
         assertEquals("28.12.2026", schedule.date);
         assertEquals("8:30 - 10:05", schedule.pair.time);
     }
@@ -77,6 +80,7 @@ public class WidgetScheduleTest {
         WidgetSchedule missing = snapshot(27, 17, "all", MONDAY, "");
         assertEquals("Следующая неделя ещё не загружена", missing.emptyMessage);
         assertEquals("Нет данных", missing.pair.time);
+        assertEquals("", missing.pair.breakTime);
         WidgetSchedule empty = snapshot(27, 17, "all", MONDAY, "28.12.2026 Понедельник\nНет занятий");
         assertEquals("На следующей неделе пар нет", empty.emptyMessage);
         assertEquals("Пар нет", empty.pair.time);
@@ -87,6 +91,7 @@ public class WidgetScheduleTest {
         assertEquals(1, schedule.pairs.size());
         assertEquals("12:20 - 13:55", schedule.pair.time);
         assertEquals("Лекция • Сети", schedule.pair.lesson);
+        assertEquals("13:05–13:10", schedule.pair.breakTime);
     }
 
     @Test public void prefetchStartsBeforeTheFirstFreeDayAndKeepsSubgroupFilter() {

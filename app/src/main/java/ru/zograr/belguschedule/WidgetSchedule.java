@@ -105,8 +105,7 @@ final class WidgetSchedule {
                 if (pairs.isEmpty()) continue;
                 PairInfo first = pairs.get(0);
                 String status = day.dayName + ", " + day.displayDate.substring(0, 5);
-                WidgetPair pair = new WidgetPair(status, first.time, first.lesson, first.place,
-                        ScheduleDataHelper.updatedText(next.updated));
+                WidgetPair pair = new WidgetPair(status, first, ScheduleDataHelper.updatedText(next.updated));
                 return new WidgetSchedule(day.dayName, day.displayDate, "", pairs, pair, subgroup, true);
             }
             Calendar monday = ScheduleDataHelper.calendarMonday(now, false);

@@ -68,43 +68,67 @@ final class WidgetLayout {
     }
 
     String breakLabel(String pause, boolean hasPlace) {
-        if (pause.isEmpty() || hasPlace && width < 170) return "";
-        return hasPlace && width < 240 * Math.min(scale, 1.25f) ? pause : "5 мин: " + pause;
+        if (pause.isEmpty()) return "";
+        if (width < 135 || (hasPlace && width >= 185 && width < 220)) return shortPause(pause);
+        if (width < 185) return "5 мин " + pause;
+        return "5 мин · " + pause;
     }
 
-    int lessonLines(boolean compact, boolean detailed, float clock, float lesson, float place, float updated) {
+    String dayPlace(String place, boolean hasBreak) {
+        if (width < 185 || (hasBreak && width < 232 * Math.min(scale, 1.25f))) {
+            return place.replaceFirst("^Ауд\\. ", "").replace(" • Корп. ", " · к. ");
+        }
+        return place;
+    }
+
+    private static String shortPause(String pause) {
+        return "5 мин с " + pause.substring(0, pause.indexOf('–'));
+    }
+
+    enum PausePosition { NONE, BESIDE, BELOW, BADGE }
+
+    private float besideSize(float clock) {
+        // The text spans about 6 em for the clock and 10.25 em for the label and break range.
+        return (width - 32 - 6 * clock) / 10.25f;
+    }
+
+    float pauseSize(PausePosition position, float clock) {
+        if (position == PausePosition.BESIDE) return Math.min(size(10, 12), besideSize(clock));
+        return width < 125 ? 9.5f : size(10, width < 145 ? 11 : 12);
+    }
+
+    PausePosition pausePosition(String pause, boolean compact, boolean detailed, float clock) {
+        if (pause.isEmpty()) return PausePosition.NONE;
+        if (besideSize(clock) >= 9.5f) return PausePosition.BESIDE;
+        if (height >= (compact ? 90 : detailed ? 132 : 108)) return PausePosition.BELOW;
+        return PausePosition.BADGE;
+    }
+
+    String pairPause(String pause, PausePosition position) {
+        if (position == PausePosition.NONE) return "";
+        if ((position == PausePosition.BADGE && width < 174) || width < 110) return shortPause(pause);
+        return width < 145 ? "5 мин " + pause : "Перерыв " + pause;
+    }
+
+    int lessonLines(boolean compact, boolean detailed, float clock, float lesson, float place, float updated,
+                    float pause) {
         int fixed = compact ? 30 : detailed ? 48 : 46;
         if (place > 0) fixed += Math.ceil(place * 1.25f) + (detailed ? 2 : 0);
         if (updated > 0) fixed += Math.ceil(updated * 1.25f) + 2;
+        if (pause > 0) fixed += Math.ceil(pause * 1.25f);
         int available = height - fixed - (int) Math.ceil(clock * 1.25f);
         return Math.max(1, Math.min(3, available / (int) Math.ceil(lesson * 1.25f)));
     }
 
-    static String breakTime(int number, int start, int end) {
-        int pause;
-        switch (number) {
-            case 1: pause = 9 * 60 + 15; break;
-            case 2: pause = 11 * 60; break;
-            case 3: pause = 13 * 60 + 5; break;
-            case 4: pause = 14 * 60 + 50; break;
-            case 5: pause = 16 * 60 + 35; break;
-            default: return "";
-        }
-        if (start < 0 || start >= pause || end <= pause + 5) return "";
-        return String.format(java.util.Locale.ROOT, "%d:%02d–%d:%02d",
-                pause / 60, pause % 60, (pause + 5) / 60, (pause + 5) % 60);
-    }
-
     int rows() {
-        // Header, footer, outer padding and margins take 72dp. Each row
-        // includes two lines of text, its inter-row gap and internal spacing.
-        int rowHeight = width < 185 ? 46 : 30;
+        // Narrow rows stack time, subject, break and room instead of using two lines.
+        int rowHeight = width < 185 ? 58 : 30;
         return Math.max(1, (height - 72) / Math.round(rowHeight * Math.min(scale, 1.4f)));
     }
 
     int rowTitleLines(int visible, boolean showDetails) {
         int available = (height - 72) / Math.max(1, visible) - 2;
-        if (showDetails) available -= (int) Math.ceil(size(9, 12) * 1.25f);
+        if (showDetails) available -= (width < 185 ? 2 : 1) * (int) Math.ceil(size(9, 12) * 1.25f);
         return Math.max(1, Math.min(3, available / (int) Math.ceil(size(11, 14) * 1.25f)));
     }
 

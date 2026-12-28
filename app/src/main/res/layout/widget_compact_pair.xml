@@ -47,16 +47,7 @@
             android:stateListAnimator="@animator/press_icon" />
     </LinearLayout>
 
-    <TextView
-        style="@style/WidgetLine"
-        android:id="@+id/widget_time"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="0dp"
-        android:text="@string/widget_time_placeholder"
-        android:textColor="#FFFFFF"
-        android:textSize="13sp"
-        android:textStyle="bold" />
+    <include layout="@layout/widget_pair_clock" />
 
     <TextView
         style="@style/WidgetLine"

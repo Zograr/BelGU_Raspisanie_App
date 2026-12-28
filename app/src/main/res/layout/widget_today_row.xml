@@ -21,6 +21,14 @@
         android:textSize="11sp"
         android:textStyle="bold" />
 
+    <TextView
+        style="@style/WidgetLine"
+        android:id="@+id/widget_break_below"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/widget_today_row_details"
         android:layout_width="match_parent"

@@ -22,6 +22,8 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import ru.zograr.belguschedule.WidgetLayout.PausePosition;
+
 public class ScheduleWidgetProvider extends AppWidgetProvider {
     private static final String KEY_THEME_MODE = "theme_mode";
     private static final Pattern RAW_LESSON_PREFIX = Pattern.compile(
@@ -192,16 +194,34 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         if (!time.contains(":")) clockSize = Math.min(clockSize, layout.width < 160 ? 11 : 17);
         float lessonSize = layout.size(detailed ? 15 : 12, compact ? (small ? 10 : 14) : (small ? 14 : 17));
         float placeSize = place.isEmpty() ? 0 : layout.size(12, small ? 12 : 14);
-        float updatedSize = detailed && layout.height >= 125 ? layout.size(10, 12) : 0;
-        views.setTextViewText(R.id.widget_status, layout.status(schedule.status(detailed), detailed));
-        views.setContentDescription(R.id.widget_status, schedule.description());
+        PausePosition position = layout.pausePosition(pair.breakTime, compact, detailed, clockSize);
+        boolean below = position == PausePosition.BELOW;
+        boolean inBadge = position == PausePosition.BADGE;
+        float pauseSize = layout.pauseSize(position, clockSize);
+        float updatedSize = detailed && layout.height >= (below ? 150 : 125) ? layout.size(10, 12) : 0;
+        String status = layout.status(schedule.status(detailed), detailed);
+        String pause = layout.pairPause(pair.breakTime, position);
+        String description = pair.breakTime.isEmpty() ? "" : "Пятиминутка " + pair.breakTime;
+        views.setTextViewText(R.id.widget_status, inBadge ? status + "\n" + pause : status);
+        views.setInt(R.id.widget_status, "setMaxLines", inBadge ? 2 : 1);
+        views.setContentDescription(R.id.widget_status, schedule.description() + (inBadge ? ". " + description : ""));
+        views.setViewVisibility(R.id.widget_break_side, position == PausePosition.BESIDE ? View.VISIBLE : View.GONE);
+        views.setViewVisibility(R.id.widget_break_below, below ? View.VISIBLE : View.GONE);
+        if (below || position == PausePosition.BESIDE) {
+            int breakId = below ? R.id.widget_break_below : R.id.widget_break_side;
+            views.setTextViewText(breakId, pause);
+            views.setContentDescription(breakId, description);
+            views.setTextViewTextSize(breakId, unit, pauseSize);
+            theme.text(views, breakId, theme.sub);
+        }
         views.setTextViewText(R.id.widget_time, time);
         views.setTextViewText(R.id.widget_lesson, lesson);
-        views.setTextViewTextSize(R.id.widget_status, unit, layout.size(compact ? 10 : 11, layout.width < 160 ? 10 : 13));
+        float statusSize = layout.size(compact ? 10 : 11, layout.width < 160 ? 10 : 13);
+        views.setTextViewTextSize(R.id.widget_status, unit, inBadge ? (compact || layout.width < 125 ? 9 : 10) : statusSize);
         views.setTextViewTextSize(R.id.widget_time, unit, clockSize);
         views.setTextViewTextSize(R.id.widget_lesson, unit, lessonSize);
         views.setInt(R.id.widget_lesson, "setMaxLines",
-                layout.lessonLines(compact, detailed, clockSize, lessonSize, placeSize, updatedSize));
+                layout.lessonLines(compact, detailed, clockSize, lessonSize, placeSize, updatedSize, below ? pauseSize : 0));
         if (!compact) {
             theme.text(views, R.id.widget_place, theme.sub);
             views.setTextViewText(R.id.widget_place, layout.place(place));
@@ -211,7 +231,8 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         }
         if (detailed) {
             theme.text(views, R.id.widget_title, theme.main);
-            views.setViewVisibility(R.id.widget_title, layout.showPairTitle() ? View.VISIBLE : View.GONE);
+            views.setViewVisibility(R.id.widget_title,
+                    layout.showPairTitle() && !inBadge ? View.VISIBLE : View.GONE);
             theme.text(views, R.id.widget_updated, theme.muted);
             views.setTextViewTextSize(R.id.widget_title, unit, layout.size(14, layout.width < 300 ? 13 : 16));
             views.setTextViewText(R.id.widget_updated, safe(pair.updated));
@@ -244,7 +265,7 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
             String separator = layout.width < 185 ? "\n" : "  ·  ";
             String main = safe(info.time).replace(" - ", "–") + separator + widgetLessonFromText(info.lesson, schedule.showSubgroup);
             views.addView(R.id.widget_pairs_container,
-                    todayRow(context, theme, layout, visible, main, fiveMinuteBreak(info), formatWidgetPlace(info.place)));
+                    todayRow(context, theme, layout, visible, main, info.breakTime, formatWidgetPlace(info.place)));
         }
 
         if (schedule.pairs.isEmpty()) {
@@ -264,17 +285,27 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         theme.text(row, R.id.widget_today_row_title, theme.main);
         theme.text(row, R.id.widget_today_row_break, theme.sub);
         theme.text(row, R.id.widget_today_row_place, theme.sub);
-        row.setTextViewTextSize(R.id.widget_today_row_title, TypedValue.COMPLEX_UNIT_DIP, layout.size(11, 14));
+        row.setTextViewTextSize(R.id.widget_today_row_title, TypedValue.COMPLEX_UNIT_DIP,
+                Math.min(layout.size(11, 14), Math.max(10, (layout.width - 34) / 6f)));
         row.setTextViewTextSize(R.id.widget_today_row_break, TypedValue.COMPLEX_UNIT_DIP, layout.size(9, 11));
         row.setTextViewTextSize(R.id.widget_today_row_place, TypedValue.COMPLEX_UNIT_DIP, layout.size(9, 12));
         row.setTextViewText(R.id.widget_today_row_title, title);
         row.setContentDescription(R.id.widget_today_row_title, title);
+        boolean stacked = layout.width < 185 && !breakTime.isEmpty() && !place.isEmpty();
+        int pauseId = stacked ? R.id.widget_break_below : R.id.widget_today_row_break;
+        row.setContentDescription(pauseId, breakTime.isEmpty() ? "" : "Пятиминутка " + breakTime);
         breakTime = layout.breakLabel(breakTime, !place.isEmpty());
         boolean details = !breakTime.isEmpty() || !place.isEmpty();
         row.setInt(R.id.widget_today_row_title, "setMaxLines", layout.rowTitleLines(visible, details));
-        row.setTextViewText(R.id.widget_today_row_break, breakTime);
-        row.setViewVisibility(R.id.widget_today_row_break, breakTime.isEmpty() ? View.GONE : View.VISIBLE);
-        row.setTextViewText(R.id.widget_today_row_place, place);
+        row.setTextViewText(pauseId, breakTime);
+        row.setViewVisibility(R.id.widget_today_row_break, stacked || breakTime.isEmpty() ? View.GONE : View.VISIBLE);
+        row.setViewVisibility(R.id.widget_break_below, stacked ? View.VISIBLE : View.GONE);
+        if (stacked) {
+            theme.text(row, pauseId, theme.sub);
+            row.setTextViewTextSize(pauseId, TypedValue.COMPLEX_UNIT_DIP, layout.size(9, 11));
+        }
+        row.setContentDescription(R.id.widget_today_row_place, place);
+        row.setTextViewText(R.id.widget_today_row_place, layout.dayPlace(place, !breakTime.isEmpty()));
         row.setViewVisibility(R.id.widget_today_row_place, place.isEmpty() ? View.GONE : View.VISIBLE);
         row.setViewVisibility(R.id.widget_today_row_details, details ? View.VISIBLE : View.GONE);
         return row;
@@ -352,25 +383,6 @@ public class ScheduleWidgetProvider extends AppWidgetProvider {
         }
 
         return "Ауд./корпус: " + clean;
-    }
-
-    private static String fiveMinuteBreak(ScheduleDataHelper.PairInfo info) {
-        String pair = safe(info.pairName);
-
-        java.util.regex.Matcher matcher = java.util.regex.Pattern
-                .compile("(\\d+)")
-                .matcher(pair);
-
-        if (!matcher.find()) return "";
-
-        int number;
-        try {
-            number = Integer.parseInt(matcher.group(1));
-        } catch (Exception e) {
-            return "";
-        }
-
-        return WidgetLayout.breakTime(number, info.start, info.end);
     }
 
     private static String safe(String value) {
